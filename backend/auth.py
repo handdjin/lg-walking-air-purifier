@@ -1,3 +1,5 @@
+import os
+
 import jwt
 from jwt import PyJWKClient
 from fastapi import Depends, HTTPException
@@ -47,4 +49,13 @@ def verify_token(
     except (jwt.PyJWTError, ValueError) as e:
         print("JWT verification failed:", type(e).__name__)
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-    
+
+
+def can_control_demo(claims):
+    allowed_subject = os.environ.get("AIR_PURIFIER_DEMO_ADMIN_SUB", "").strip()
+    return bool(allowed_subject and claims.get("sub") == allowed_subject)
+
+
+def require_demo_admin(claims=Depends(verify_token)):
+    if not can_control_demo(claims):
+        raise HTTPException(status_code=403, detail="Demo controls are restricted")

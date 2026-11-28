@@ -27,14 +27,15 @@ export type HouseMap = { width: number; height: number; grid: string[]; rooms: R
 export type Mode = 'auto' | 'manual';
 export type DeviceState = 'running' | 'stopped' | 'returning' | 'docked';
 export type SimulatorState = {
+  can_control_demo?: boolean;
   mode: Mode;
   active_mode: Mode;
   current_room: string | null;
   position: number[];
   destination: string | null;
   status: string;
-  device_state: DeviceState;
-  dock: number[];
+  device_state?: DeviceState;
+  dock?: number[];
   remaining_steps: number;
   remaining_path?: number[][];
   simulation_time_seconds: number;

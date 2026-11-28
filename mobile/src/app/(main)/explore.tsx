@@ -110,9 +110,9 @@ export default function HistoryScreen() {
         keyExtractor={({ event }, index) => `${event.time_seconds}-${event.type}-${entries.length - index}`}
         contentContainerStyle={layout.list}
         ListHeaderComponent={<View style={styles.summary}>
-          <Card>
+          <Card style={styles.simulationSummary}>
             <View style={layout.row}>
-              <Copy color={colors.muted}>Simulation Time</Copy>
+              <Copy size={12} color={colors.muted}>Simulation Time</Copy>
               <Copy size={17} color={colors.red} bold>{simulationTime == null ? '—' : formatTime(simulationTime)}</Copy>
             </View>
             <View style={layout.row}>
@@ -137,8 +137,9 @@ export default function HistoryScreen() {
 
 const styles = StyleSheet.create({
   summary: { gap: 14 },
+  simulationSummary: { gap: 10 },
   event: { flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 16, paddingVertical: 14, minHeight: 86 },
   iconBubble: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white },
   glyph: { width: 20, height: 20 },
-  eventCopy: { flex: 1, gap: 2 },
+  eventCopy: { flex: 1, gap: 3 },
 });

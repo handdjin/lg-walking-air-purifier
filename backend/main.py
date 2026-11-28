@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,7 +14,7 @@ from simulation import Simulator
 from simulation.controller import choose_destination
 
 from fastapi import Depends
-from backend.auth import verify_token
+from backend.auth import can_control_demo, require_demo_admin, verify_token
 
 
 simulator = Simulator()
@@ -217,8 +217,8 @@ def status():
 
 
 @app.get("/status")
-async def get_status():
-    return status()
+async def get_status(claims: Annotated[dict | None, Depends(verify_token)] = None):
+    return {**status(), "can_control_demo": can_control_demo(claims or {})}
 
 
 @app.post("/mode")
@@ -265,7 +265,7 @@ async def get_map():
     return simulator.get_map()
 
 
-@app.post("/reset")
+@app.post("/reset", dependencies=[Depends(require_demo_admin)])
 async def reset():
     global latest_prediction
     global latest_decision
@@ -285,7 +285,7 @@ async def reset():
     return status()
 
 
-@app.post("/start")
+@app.post("/start", dependencies=[Depends(require_demo_admin)])
 async def start():
     try:
         store = ensure_recorder()

@@ -52,22 +52,12 @@ function DeviceStatus({ state }: { state: SimulatorState }) {
   }[status];
   const dot = status === 'Moving' || status === 'Returning' ? require('@/assets/airy/StatusDotHome.svg')
     : status === 'Paused' || status === 'Stopped' ? require('@/assets/airy/StatusDotManual.svg') : undefined;
-  return <Card>
+  return <Card style={styles.deviceStatus}>
     <View style={layout.row}>
-      <Copy size={16} bold>Device Status</Copy>
+      <Copy size={15} bold>Device Status</Copy>
       <View style={styles.badge}>
         {dot ? <Image source={dot} style={styles.dot} /> : <View style={[styles.dot, { backgroundColor: tint }]} />}
         <Copy size={11} color={tint} bold>{status}</Copy>
-      </View>
-    </View>
-    <View style={layout.columns}>
-      <View style={layout.column}>
-        <Copy size={10} color={colors.muted}>Current Location</Copy>
-        <Copy size={14} bold>{state.device_state === 'docked' ? 'Charging Dock' : roomName(state.current_room)}</Copy>
-      </View>
-      <View style={layout.column}>
-        <Copy size={10} color={colors.muted}>Simulation Time</Copy>
-        <Copy size={14} bold>{formatTime(state.simulation_time_seconds)}</Copy>
       </View>
     </View>
   </Card>;
@@ -78,23 +68,26 @@ function AirQuality({ room, state }: { room: Room; state: SimulatorState }) {
   const measurement = observation?.pm25;
   const prediction = state.ai_prediction?.status === 'ok' ? state.ai_prediction.predictions[room.id] : null;
   const age = observation?.age_seconds;
-  return <Card>
-    <Copy size={16} bold>{roomName(room.id, room.name)}</Copy>
-    <View style={layout.columns}>
-      <View style={layout.column}>
-        <Copy size={10} color={colors.muted}>Last Measured PM2.5</Copy>
-        <Copy size={measurement == null ? 13 : 20} color={measurement == null ? colors.muted : colors.ink} bold>
-          {measurement == null ? 'Not Measured' : `${measurement.toFixed(1)} µg/m³`}
-        </Copy>
-      </View>
-      <View style={layout.column}>
-        <Copy size={10} color={colors.muted}>30-min AI Forecast</Copy>
-        <Copy size={20} color={colors.red} bold>{prediction == null ? '—' : `${prediction.toFixed(1)} µg/m³`}</Copy>
-      </View>
+  const elapsed = age == null ? 'Age unavailable' : age < 60 ? `${age} sec ago` : `${Math.floor(age / 60)} min ago`;
+  const name = roomName(room.id, room.name);
+  return <Card style={styles.airCard}>
+    <Copy size={12} bold>{name}</Copy>
+    <View>
+      <Copy size={9} color={colors.muted}>Last PM2.5</Copy>
+      <Copy size={18} bold>
+        {measurement == null ? '—' : measurement.toFixed(1)}
+        {measurement != null && <Copy size={8} color={colors.muted}>{'\u00a0µg/m³'}</Copy>}
+      </Copy>
     </View>
-    <Copy size={10} color={measurement == null ? colors.gold : colors.muted}>
-      {measurement == null ? 'Initial Measurement Required' : age == null ? 'Measurement age unavailable' :
-        `Time since last measurement · ${age >= 60 ? `${Math.floor(age / 60)} min ` : ''}${age % 60} sec`}
+    <View>
+      <Copy size={9} color={colors.muted}>30-min AI Forecast</Copy>
+      <Copy size={18} color={colors.red} bold>
+        {prediction == null ? '—' : prediction.toFixed(1)}
+        {prediction != null && <Copy size={8} color={colors.muted}>{'\u00a0µg/m³'}</Copy>}
+      </Copy>
+    </View>
+    <Copy size={9} color={colors.muted}>
+      {measurement == null ? 'Not Measured\nInitial Measurement Required' : `Measured\n${elapsed}`}
     </Copy>
   </Card>;
 }
@@ -104,53 +97,46 @@ type Command = (endpoint: string, body?: object) => void;
 function Operations({ map, state, busy, command }: { map: HouseMap; state: SimulatorState; busy: boolean; command: Command }) {
   const manual = state.mode === 'manual';
   const pending = state.mode !== state.active_mode;
-  // Servers without device controls omit device_state; treat them as running.
+  const supportsDeviceControls = state.device_state != null;
   const device = state.device_state ?? 'running';
   const operating = device === 'running' || device === 'returning';
-  return <Card>
-    <Copy size={16} bold>Operation Mode</Copy>
-    <View style={styles.modeSelector}>
-      {(['auto', 'manual'] as const).map(mode => (
-        <Button key={mode} compact label={mode === 'auto' ? 'Auto Mode' : 'Manual Mode'}
-          selected={state.mode === mode} variant={state.mode === mode ? 'primary' : 'secondary'}
-          disabled={state.mode !== mode && (busy || state.finished)} onPress={() => {
-            if (state.mode !== mode) command('mode', { mode });
-          }} />
-      ))}
+  return <>
+    <Card style={styles.modeCard}>
+      <Copy size={12} bold>Operation Mode</Copy>
+      <View style={styles.modeSelector}>
+        {(['auto', 'manual'] as const).map(mode => (
+          <Button key={mode} compact label={mode === 'auto' ? 'Auto' : 'Manual'}
+            selected={state.mode === mode} variant={state.mode === mode ? 'primary' : 'secondary'}
+            disabled={busy || state.finished} style={styles.modeButton} onPress={() => {
+              if (state.mode !== mode) command('mode', { mode });
+            }} />
+        ))}
+      </View>
+      {pending && <Copy size={11} color={colors.gold}>Mode switches after Airy reaches its current destination.</Copy>}
+    </Card>
+    <View style={styles.controls}>
+      <Button compact label="Start" disabled={!supportsDeviceControls || busy || state.finished || operating}
+        style={styles.deviceButton} onPress={() => command('device/start')} />
+      <Button compact label="Stop" disabled={!supportsDeviceControls || busy || state.finished || !operating}
+        style={styles.deviceButton} onPress={() => command('device/stop')} />
+      <Button compact label="Return" accessibilityLabel="Return to Dock" variant="secondary"
+        disabled={!supportsDeviceControls || busy || state.finished || device === 'docked' || device === 'returning'}
+        style={styles.deviceButton} onPress={() => command('device/dock')} />
     </View>
-    <Copy size={11} color={pending ? colors.gold : colors.muted}>
-      {pending ? 'Mode switches after Airy reaches its current destination.'
-        : manual ? 'Choose where Airy should go next.' : 'AI selects the destination automatically.'}
-    </Copy>
-    <Copy bold>Destination Selection</Copy>
-    <View style={layout.columns}>
-      {map.rooms.map(room => <Button key={room.id} compact label={roomName(room.id, room.name)}
-        selected={manual && state.destination === room.id}
-        variant={manual && state.destination === room.id ? 'primary' : 'secondary'}
-        disabled={busy || state.finished || !manual || pending || !operating}
-        onPress={() => command('move', { target_room: room.id })} />)}
-    </View>
-    <Copy size={11} color={colors.muted}>
-      {pending ? 'Waiting for the current route to finish.'
-        : !manual ? 'Destination selection is disabled in Auto Mode.'
-        : !operating ? 'Start Airy to choose a destination.'
-        : state.destination ? `Selected Destination · ${roomName(state.destination)}` : 'No destination selected.'}
-    </Copy>
-    <Copy bold>Device Controls</Copy>
-    <View style={layout.columns}>
-      <Button compact label={operating ? 'Stop' : 'Start'} disabled={busy || state.finished}
-        onPress={() => command(operating ? 'device/stop' : 'device/start')} />
-      <Button compact label="Return to Dock" variant="secondary"
-        disabled={busy || state.finished || device === 'docked' || device === 'returning'}
-        onPress={() => command('device/dock')} />
-    </View>
-    <Copy size={11} color={colors.muted}>
-      {state.device_state === 'stopped' ? 'Airy is stopped. Air quality keeps changing.'
-        : state.device_state === 'returning' ? 'Airy is returning to the charging dock.'
-        : state.device_state === 'docked' ? 'Airy is waiting at the charging dock. Press Start to resume.'
-        : 'Stop pauses movement and purification. Return to Dock sends Airy to its charger.'}
-    </Copy>
-  </Card>;
+    {!supportsDeviceControls && (
+      <Copy size={11} color={colors.muted}>Device controls require a server update.</Copy>
+    )}
+    {manual && <Card style={styles.modeCard}>
+      <Copy bold>Destination Selection</Copy>
+      <View style={layout.columns}>
+        {map.rooms.map(room => <Button key={room.id} compact label={roomName(room.id, room.name)}
+          selected={state.destination === room.id} variant={state.destination === room.id ? 'primary' : 'secondary'}
+          disabled={busy || state.finished || pending || !operating}
+          onPress={() => command('move', { target_room: room.id })} />)}
+      </View>
+      {!operating && <Copy size={11} color={colors.muted}>Start Airy to choose a destination.</Copy>}
+    </Card>}
+  </>;
 }
 
 export default function HomeScreen() {
@@ -162,6 +148,9 @@ export default function HomeScreen() {
   const [state, setState] = useState<SimulatorState>();
   const [connection, setConnection] = useState<Connection>('loading');
   const [commandError, setCommandError] = useState('');
+  const [demoError, setDemoError] = useState('');
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [busy, setBusy] = useState(false);
   const polling = useRef<Promise<void> | null>(null);
   const commanding = useRef(false);
@@ -202,7 +191,8 @@ export default function HomeScreen() {
     if (commanding.current) return;
     commanding.current = true;
     setBusy(true);
-    setCommandError('');
+    const setError = endpoint === 'reset' || endpoint === 'start' ? setDemoError : setCommandError;
+    setError('');
     try {
       await polling.current;
       await simulationRequest(endpoint, {
@@ -210,7 +200,7 @@ export default function HomeScreen() {
         ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
       });
     } catch {
-      setCommandError('The command could not be completed. Try again.');
+      setError('The command could not be completed. Try again.');
     } finally {
       await refresh();
       commanding.current = false;
@@ -244,34 +234,64 @@ export default function HomeScreen() {
   const decision = state?.ai_decision;
   return (
     <AiryScreen>
-      <Header title="MY Home" subtitle="AI Walking Air Purifier"
-        action={<Button label={signingOut ? 'Signing Out...' : 'Sign Out'} variant="secondary"
-          disabled={signingOut} onPress={handleSignOut} />} />
-      <ScrollView contentContainerStyle={layout.list}>
-        {signOutError && <Copy color={colors.red}>Unable to sign out. Try again.</Copy>}
+      <Header title="My Airy" subtitle="AI Walking Air Purifier" section="Home" />
+      <ScrollView contentContainerStyle={[layout.list, styles.homeList]}>
         {connection !== 'online' || !map || !state ? (
           <ConnectionCard loading={connection === 'loading'} reconnect={reconnect} />
         ) : <>
           <DeviceStatus state={state} />
           <FloorPlan map={map} state={state} />
+          {commandError !== '' && <Copy color={colors.red}>{commandError}</Copy>}
+          <Operations map={map} state={state} busy={busy} command={command} />
           <View style={layout.row}>
-            <Copy size={17} bold>Room Air Quality</Copy>
+            <Copy size={16} bold>Room Air Quality</Copy>
             <Copy size={10} color={colors.muted}>µg/m³</Copy>
           </View>
-          {map.rooms.map(room => <AirQuality key={room.id} room={room} state={state} />)}
+          <View style={styles.controls}>
+            {map.rooms.map(room => <AirQuality key={room.id} room={room} state={state} />)}
+          </View>
           <Card style={styles.decision}>
             <Copy size={16} bold>AI Decision</Copy>
             <Copy size={10} color={colors.muted}>Selected Destination</Copy>
             <Copy size={20} bold color={colors.red}>{roomName(manual ? state.destination : decision?.target_room, '—')}</Copy>
             <Copy size={10} color={colors.muted}>Decision Reason</Copy>
             <Copy size={12}>{(state.device_state ?? 'running') !== 'running' ? 'AI decisions resume when Airy is running.'
-              : manual ? 'Manual Mode is active. Choose a destination below.'
+              : manual ? 'Manual Mode is active. Choose a destination in Operation Mode.'
               : decision ? reasons[decision.reason] ?? decision.reason.replaceAll('_', ' ')
               : 'Waiting for measurements and an AI decision.'}</Copy>
           </Card>
-          {commandError !== '' && <Copy color={colors.red}>{commandError}</Copy>}
-          <Operations map={map} state={state} busy={busy} command={command} />
         </>}
+        {connection === 'online' && state?.can_control_demo && (
+          <Card>
+            <Button label={demoOpen ? 'Close Demo Controls' : 'Demo Controls'} variant="secondary"
+              disabled={busy} onPress={() => {
+                setConfirmReset(false);
+                setDemoError('');
+                setDemoOpen(!demoOpen);
+              }} />
+            {demoOpen && <>
+              <Copy>Simulation clock: {formatTime(state.simulation_time_seconds)} · {state.is_running ? 'Running' : 'Paused'}</Copy>
+              {confirmReset ? <>
+                <Copy bold>Reset the shared simulation for everyone?</Copy>
+                <Copy size={11} color={colors.muted}>The clock will return to 00:00:00 and pause.</Copy>
+                <View style={styles.controls}>
+                  <Button compact label="Cancel" variant="secondary" disabled={busy} onPress={() => setConfirmReset(false)} />
+                  <Button compact label="Confirm Reset" disabled={busy} onPress={() => {
+                    setConfirmReset(false);
+                    void command('reset');
+                  }} />
+                </View>
+              </> : <Button label="Reset Demo" variant="secondary" disabled={busy}
+                onPress={() => setConfirmReset(true)} />}
+              <Button label="Start Simulation" disabled={busy || state.is_running || confirmReset}
+                onPress={() => command('start')} />
+              {demoError !== '' && <Copy color={colors.red}>{demoError}</Copy>}
+            </>}
+          </Card>
+        )}
+        {signOutError && <Copy color={colors.red}>Unable to sign out. Try again.</Copy>}
+        <Button label={signingOut ? 'Signing Out...' : 'Sign Out'} variant="secondary"
+          disabled={signingOut} onPress={handleSignOut} />
       </ScrollView>
     </AiryScreen>
   );
@@ -286,6 +306,13 @@ const styles = StyleSheet.create({
   centerText: { textAlign: 'center' },
   badge: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 11, paddingVertical: 6, borderRadius: 20, backgroundColor: colors.white },
   dot: { width: 6, height: 6, borderRadius: 3 },
-  modeSelector: { ...layout.columns, borderRadius: 20, backgroundColor: colors.white },
+  homeList: { gap: 10 },
+  deviceStatus: { paddingVertical: 7 },
+  controls: { flexDirection: 'row', gap: 8 },
+  modeCard: { paddingHorizontal: 12, paddingVertical: 12, gap: 8 },
+  modeSelector: { flexDirection: 'row', gap: 6 },
+  modeButton: { minHeight: 40 },
+  deviceButton: { minHeight: 44 },
+  airCard: { flex: 1, minWidth: 0, paddingHorizontal: 10, paddingVertical: 10, borderRadius: 22, gap: 6 },
   decision: { gap: 7 },
 });

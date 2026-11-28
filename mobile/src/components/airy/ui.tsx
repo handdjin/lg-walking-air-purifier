@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import type { PropsWithChildren, ReactNode } from 'react';
+import type { PropsWithChildren } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Pressable, StyleSheet, Text, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 
@@ -33,14 +33,11 @@ export function AiryScreen({ children }: PropsWithChildren) {
   );
 }
 
-export function Header({ title, subtitle, action }: { title: string; subtitle: string; action?: ReactNode }) {
+export function Header({ title, subtitle, section = 'ThinQ' }: { title: string; subtitle: string; section?: string }) {
   return (
     <View style={styles.header}>
-      <Copy size={10} color={colors.red} bold>LG Airy / ThinQ</Copy>
-      <View style={layout.row}>
-        <Brand>{title}</Brand>
-        {action}
-      </View>
+      <Copy size={10} color={colors.red} bold>LG Airy / {section}</Copy>
+      <Brand size={30}>{title}</Brand>
       <Copy color={colors.muted}>{subtitle}</Copy>
     </View>
   );
@@ -50,12 +47,12 @@ export function Card({ children, style }: PropsWithChildren<{ style?: StyleProp<
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
-export function Button({ label, onPress, disabled = false, selected, variant = 'primary', compact = false, style }: {
-  label: string; onPress?: () => void; disabled?: boolean; selected?: boolean;
+export function Button({ label, onPress, disabled = false, selected, accessibilityLabel, variant = 'primary', compact = false, style }: {
+  label: string; onPress?: () => void; disabled?: boolean; selected?: boolean; accessibilityLabel?: string;
   variant?: 'primary' | 'secondary'; compact?: boolean; style?: StyleProp<ViewStyle>;
 }) {
   return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
+    <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} accessibilityState={{ disabled, selected }} disabled={disabled} onPress={onPress}
       style={({ pressed }) => [styles.button, compact && styles.compact, variant === 'secondary' && styles.secondary,
         disabled && styles.disabled, pressed && styles.pressed, style]}>
       <Copy size={compact ? 12 : 13} bold color={disabled ? '#607984' : variant === 'primary' ? '#fff' : colors.red}
