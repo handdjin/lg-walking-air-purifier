@@ -28,6 +28,8 @@ export type Mode = 'auto' | 'manual';
 export type DeviceState = 'running' | 'stopped' | 'returning' | 'docked';
 export type SimulatorState = {
   can_control_demo?: boolean;
+  advancing_to_demo_time?: boolean;
+  demo_time_error?: boolean;
   mode: Mode;
   active_mode: Mode;
   current_room: string | null;

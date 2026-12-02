@@ -22,6 +22,9 @@ predictor = Predictor()
 MODEL_FILE = Path(__file__).resolve().parents[1] / "ai/artifacts/uniform20_model.joblib"
 MODEL_VERSION = "sha256:" + hashlib.sha256(MODEL_FILE.read_bytes()).hexdigest()
 recorder = None
+DEMO_TIME_SECONDS = 11 * 3600 + 30 * 60
+advancing_to_demo_time = False
+demo_time_error = False
 
 
 def ensure_recorder():
@@ -134,23 +137,43 @@ def advance_simulation():
     return status()
 
 
+def advance_demo_batch():
+    global advancing_to_demo_time
+    for _ in range(100):
+        if simulator.get_state()["simulation_time_seconds"] >= DEMO_TIME_SECONDS:
+            break
+        advance_simulation()
+    if simulator.get_state()["simulation_time_seconds"] >= DEMO_TIME_SECONDS:
+        simulator.pause()
+        ensure_recorder().sync(source="manual")
+        advancing_to_demo_time = False
+
+
 async def simulation_loop():
-    """Advance the simulation through one server-controlled loop."""
+    """Advance the shared simulation and serialize ordinary and demo ticks."""
+    global advancing_to_demo_time, demo_time_error
     while True:
         try:
-            advance_simulation()
+            if advancing_to_demo_time:
+                advance_demo_batch()
+            else:
+                advance_simulation()
         except Exception:
             import traceback
 
             traceback.print_exc()
             simulator.pause()
+            if advancing_to_demo_time:
+                demo_time_error = True
+                advancing_to_demo_time = False
             if recorder is not None:
                 try:
                     recorder.finish("error")
                 except Exception:
                     traceback.print_exc()
 
-        await asyncio.sleep(1.0)
+        # Let clients poll progress between batches without waiting a second per tick.
+        await asyncio.sleep(0.02 if advancing_to_demo_time else 1.0)
 
 
 @asynccontextmanager
@@ -209,6 +232,8 @@ def status():
     return {
         **simulator.get_state(),
         "run_id": recorder.run_id if recorder is not None else None,
+        "advancing_to_demo_time": advancing_to_demo_time,
+        "demo_time_error": demo_time_error,
         "mode": selected_mode,
         "active_mode": active_mode,
         "ai_prediction": latest_prediction,
@@ -221,7 +246,28 @@ async def get_status(claims: Annotated[dict | None, Depends(verify_token)] = Non
     return {**status(), "can_control_demo": can_control_demo(claims or {})}
 
 
-@app.post("/mode")
+async def require_idle_demo():
+    if advancing_to_demo_time:
+        raise HTTPException(status_code=409, detail="The simulation is advancing to 11:30.")
+
+
+@app.post("/demo/advance-to-1130", status_code=202,
+          dependencies=[Depends(require_demo_admin), Depends(require_idle_demo)])
+async def advance_to_demo_time():
+    global advancing_to_demo_time, demo_time_error
+    state = simulator.get_state()
+    if state["simulation_time_seconds"] >= DEMO_TIME_SECONDS:
+        raise HTTPException(status_code=409, detail="Reset before advancing to 11:30.")
+    store = ensure_recorder()
+    if store.status in ("error", "reset", "interrupted", "completed"):
+        raise HTTPException(status_code=409, detail="Reset before starting a new run.")
+    simulator.start()
+    demo_time_error = False
+    advancing_to_demo_time = True
+    return status()
+
+
+@app.post("/mode", dependencies=[Depends(require_idle_demo)])
 async def set_mode(request: ModeRequest):
     global selected_mode, active_mode, latest_decision
     store = ensure_recorder()
@@ -234,7 +280,7 @@ async def set_mode(request: ModeRequest):
     return status()
 
 
-@app.post("/move")
+@app.post("/move", dependencies=[Depends(require_idle_demo)])
 async def move(request: MoveRequest):
     if selected_mode != "manual" or active_mode != "manual":
         raise HTTPException(status_code=409, detail="Manual mode must be active to select a room.")
@@ -255,7 +301,7 @@ async def move(request: MoveRequest):
         )
 
 
-@app.post("/step")
+@app.post("/step", dependencies=[Depends(require_idle_demo)])
 async def step():
     return advance_simulation()
 
@@ -265,18 +311,19 @@ async def get_map():
     return simulator.get_map()
 
 
-@app.post("/reset", dependencies=[Depends(require_demo_admin)])
+@app.post("/reset", dependencies=[Depends(require_demo_admin), Depends(require_idle_demo)])
 async def reset():
     global latest_prediction
     global latest_decision
     global last_prediction_seconds
 
-    global selected_mode, active_mode, recorder
+    global selected_mode, active_mode, recorder, demo_time_error
     previous = ensure_recorder()
     previous.finish("reset")
     simulator.reset()
     recorder = RunRecorder(simulator, MODEL_VERSION, path=previous.path)
     selected_mode = active_mode = "auto"
+    demo_time_error = False
 
     latest_prediction = None
     latest_decision = None
@@ -285,7 +332,7 @@ async def reset():
     return status()
 
 
-@app.post("/start", dependencies=[Depends(require_demo_admin)])
+@app.post("/start", dependencies=[Depends(require_demo_admin), Depends(require_idle_demo)])
 async def start():
     try:
         store = ensure_recorder()
@@ -301,7 +348,7 @@ async def start():
         )
 
 
-@app.post("/pause")
+@app.post("/pause", dependencies=[Depends(require_idle_demo)])
 async def pause():
     store = ensure_recorder()
     simulator.pause()
@@ -323,19 +370,19 @@ def device_command(action):
     return status()
 
 
-@app.post("/device/start")
+@app.post("/device/start", dependencies=[Depends(require_idle_demo)])
 async def start_device():
     """Resume after a stop or leave the dock."""
     return device_command(simulator.start_operation)
 
 
-@app.post("/device/stop")
+@app.post("/device/stop", dependencies=[Depends(require_idle_demo)])
 async def stop_device():
     """Stop moving, measuring, and purifying in place."""
     return device_command(simulator.stop_operation)
 
 
-@app.post("/device/dock")
+@app.post("/device/dock", dependencies=[Depends(require_idle_demo)])
 async def return_device_to_dock():
     """Return to the charging dock and wait there."""
     return device_command(simulator.return_to_dock)

@@ -191,7 +191,7 @@ export default function HomeScreen() {
     if (commanding.current) return;
     commanding.current = true;
     setBusy(true);
-    const setError = endpoint === 'reset' || endpoint === 'start' ? setDemoError : setCommandError;
+    const setError = endpoint === 'reset' || endpoint === 'start' || endpoint.startsWith('demo/') ? setDemoError : setCommandError;
     setError('');
     try {
       await polling.current;
@@ -230,6 +230,7 @@ export default function HomeScreen() {
     }
   };
 
+  const advancingToDemoTime = state?.advancing_to_demo_time === true;
   const manual = state?.mode === 'manual';
   const decision = state?.ai_decision;
   return (
@@ -242,7 +243,7 @@ export default function HomeScreen() {
           <DeviceStatus state={state} />
           <FloorPlan map={map} state={state} />
           {commandError !== '' && <Copy color={colors.red}>{commandError}</Copy>}
-          <Operations map={map} state={state} busy={busy} command={command} />
+          <Operations map={map} state={state} busy={busy || advancingToDemoTime} command={command} />
           <View style={layout.row}>
             <Copy size={16} bold>Room Air Quality</Copy>
             <Copy size={10} color={colors.muted}>µg/m³</Copy>
@@ -270,21 +271,25 @@ export default function HomeScreen() {
                 setDemoOpen(!demoOpen);
               }} />
             {demoOpen && <>
-              <Copy>Simulation clock: {formatTime(state.simulation_time_seconds)} · {state.is_running ? 'Running' : 'Paused'}</Copy>
+              <Copy>Simulation clock: {formatTime(state.simulation_time_seconds)} · {advancingToDemoTime ? 'Advancing to 11:30' : state.is_running ? 'Running' : 'Paused'}</Copy>
               {confirmReset ? <>
                 <Copy bold>Reset the shared simulation for everyone?</Copy>
                 <Copy size={11} color={colors.muted}>The clock will return to 00:00:00 and pause.</Copy>
                 <View style={styles.controls}>
                   <Button compact label="Cancel" variant="secondary" disabled={busy} onPress={() => setConfirmReset(false)} />
-                  <Button compact label="Confirm Reset" disabled={busy} onPress={() => {
+                  <Button compact label="Confirm Reset" disabled={busy || advancingToDemoTime} onPress={() => {
                     setConfirmReset(false);
                     void command('reset');
                   }} />
                 </View>
-              </> : <Button label="Reset Demo" variant="secondary" disabled={busy}
+              </> : <Button label="Reset Demo" variant="secondary" disabled={busy || advancingToDemoTime}
                 onPress={() => setConfirmReset(true)} />}
-              <Button label="Start Simulation" disabled={busy || state.is_running || confirmReset}
+              <Button label={advancingToDemoTime ? 'Advancing to 11:30...' : 'Advance to 11:30'}
+                variant="secondary" disabled={busy || confirmReset || advancingToDemoTime || state.simulation_time_seconds >= 41400}
+                onPress={() => command('demo/advance-to-1130')} />
+              <Button label="Start Simulation" disabled={busy || state.is_running || confirmReset || advancingToDemoTime}
                 onPress={() => command('start')} />
+              {state.demo_time_error && <Copy color={colors.red}>Could not reach 11:30. Reset the demo before trying again.</Copy>}
               {demoError !== '' && <Copy color={colors.red}>{demoError}</Copy>}
             </>}
           </Card>
