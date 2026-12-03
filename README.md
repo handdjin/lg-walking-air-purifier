@@ -14,7 +14,7 @@ This project was developed for the Software Engineering course in the Department
 1. **Simulate and measure.** The simulator models household activities, natural decay, and purification in the living room, kitchen, and bedroom. An initial patrol collects a reading for each room. The purifier measures on arrival and remeasures periodically while it stays in a room.
 2. **Forecast.** A scikit-learn Random Forest predicts each room’s PM2.5 30 minutes ahead. Its inputs include the target room, clock time, latest reading, measurement age, and summaries of up to 14 previous days of observations. The backend checks for forecasts at 10-minute virtual-time boundaries.
 3. **Select and navigate.** In Auto Mode, the controller weighs forecast PM2.5 against travel time and can revisit a room with an old reading. D\* Lite computes a route on the home grid and supports incremental replanning. In Manual Mode, the user selects a destination.
-4. **Display and record.** The React Native / Expo app signs users in through Amazon Cognito and polls FastAPI for the floor plan, measurements, forecasts, device state, and recent activity. SQLite stores run, measurement, forecast, decision, and activity records.
+4. **Display and record.** The React Native / Expo app signs users in through Amazon Cognito and polls FastAPI for the floor plan, measurements, forecasts, device state, and recent activity. The Unity 3D viewer reads the same backend to display purifier movement and room air quality. SQLite stores run, measurement, forecast, decision, and activity records.
 
 The app also supports starting and stopping the purifier and returning it to the dock. Device controls are separate from simulation-clock controls. A stopped or docked purifier stays in place while the simulation clock and pollution continue to advance.
 
@@ -35,6 +35,14 @@ EXPO_PUBLIC_SERVER_URL=http://YOUR_COMPUTER_LAN_IP:8000
 ```
 
 Use `http://127.0.0.1:8000` when the web browser and backend run on the same computer. For a phone, use the computer’s LAN IP and connect both devices to the same network. Use HTTPS for hosted deployments.
+
+## Run the Unity 3D viewer
+
+1. In Unity Hub, add the repository's [`unity/`](unity/) folder and open it with **Unity 6000.3.29f1**.
+2. Open [`Assets/Scenes/AiryHouse.unity`](unity/Assets/Scenes/AiryHouse.unity) and press **Play**.
+3. Sign in with your existing LG Airy Cognito account. The viewer connects to the hosted backend over HTTPS, checks the map through `/map`, and polls `/status` for the purifier's position and room measurements.
+
+The scene shows the purifier's movement and the latest measured PM2.5 for each room, with floor colors that reflect air quality. Press **C** to toggle the follow camera and **V** to switch to or from the purifier's viewpoint. Signed-in users can start, stop, or dock the purifier in the mobile app. The configured demo admin sees a separate **Demo Controls** menu to reset the simulation, start the clock, or advance it to 11:30.
 
 ## Run the FastAPI backend locally
 
@@ -62,7 +70,7 @@ API requests require a Cognito **access token** as `Authorization: Bearer <acces
 | `POST` | `/reset`, `/start`, `/demo/advance-to-1130` | Reset, resume, or advance the demo clock to 11:30. These routes require the configured demo admin. |
 | `POST` | `/pause`, `/step` | Pause the clock or advance the simulation by one tick while it is running. |
 
-Send `{"mode":"manual"}` to `/mode`, then `{"target_room":"kitchen"}` to `/move` for a manual move. Room IDs are `living_room`, `kitchen`, and `bedroom`. A mode change requested mid-route takes effect after the active route finishes.
+To move the purifier manually, send `{"mode":"manual"}` to `/mode` and check `/status` until `active_mode` is `manual`. If the purifier is already moving, the requested mode takes effect after the active route finishes. Then send `{"target_room":"kitchen"}` to `/move`. A move request made while Manual Mode is still pending returns `409`. Room IDs are `living_room`, `kitchen`, and `bedroom`.
 
 `AIR_PURIFIER_DEMO_ADMIN_SUB` is a backend environment variable for the authorized Cognito subject. **Advance to 11:30** runs simulation ticks in batches and pauses the clock at the target. A demo reset starts a fresh run at midnight with the clock paused while preserving the previous run’s database records.
 
@@ -110,6 +118,7 @@ The verification commands use temporary databases. The inspector reads an initia
 | [`simulation/`](simulation/) | Home and air-quality models, device behavior, controller, and D\* Lite navigation. |
 | [`backend/`](backend/) | FastAPI application, Cognito token validation, and SQLite persistence. |
 | [`mobile/`](mobile/) | Expo app with sign-in, live floor plan, device controls, and activity history. |
+| [`unity/`](unity/) | Unity 3D viewer with Cognito sign-in, live purifier tracking, and room air quality. |
 | [`docs/`](docs/) | Course reports and system documentation. |
 
 ## Team
