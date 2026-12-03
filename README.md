@@ -9,7 +9,7 @@ This project was developed for the Software Engineering course in the Department
   <img src="docs/automatic-movement.webp" width="600">
 </p>
 
-## How it works
+## 1. How it works
 
 1. **Simulate and measure.** The simulator models household activities, natural decay, and purification in the living room, kitchen, and bedroom. An initial patrol collects a reading for each room. The purifier measures on arrival and remeasures periodically while it stays in a room.
 2. **Forecast.** A scikit-learn Random Forest predicts each room’s PM2.5 30 minutes ahead. Its inputs include the target room, clock time, latest reading, measurement age, and summaries of up to 14 previous days of observations. The backend checks for forecasts at 10-minute virtual-time boundaries.
@@ -18,7 +18,7 @@ This project was developed for the Software Engineering course in the Department
 
 The app also supports starting and stopping the purifier and returning it to the dock. Device controls are separate from simulation-clock controls. A stopped or docked purifier stays in place while the simulation clock and pollution continue to advance.
 
-## Run the mobile app
+## 2. Run the mobile app
 
 From the repository root, with Node.js and npm installed:
 
@@ -36,7 +36,7 @@ EXPO_PUBLIC_SERVER_URL=http://YOUR_COMPUTER_LAN_IP:8000
 
 Use `http://127.0.0.1:8000` when the web browser and backend run on the same computer. For a phone, use the computer’s LAN IP and connect both devices to the same network. Use HTTPS for hosted deployments.
 
-## Run the Unity 3D viewer
+## 3. Run the Unity 3D viewer
 
 1. In Unity Hub, add the repository's [`unity/`](unity/) folder and open it with **Unity 6000.3.29f1**.
 2. Open [`Assets/Scenes/AiryHouse.unity`](unity/Assets/Scenes/AiryHouse.unity) and press **Play**.
@@ -44,7 +44,7 @@ Use `http://127.0.0.1:8000` when the web browser and backend run on the same com
 
 The scene shows the purifier's movement and the latest measured PM2.5 for each room, with floor colors that reflect air quality. Press **C** to toggle the follow camera and **V** to switch to or from the purifier's viewpoint. Signed-in users can start, stop, or dock the purifier in the mobile app. The configured demo admin sees a separate **Demo Controls** menu to reset the simulation, start the clock, or advance it to 11:30.
 
-## Run the FastAPI backend locally
+## 4. Run the FastAPI backend locally
 
 From the repository root on macOS or Linux, with Python installed:
 
@@ -59,7 +59,7 @@ The backend loads the checked-in [`uniform20_model.joblib`](ai/artifacts/uniform
 
 API requests require a Cognito **access token** as `Authorization: Bearer <access-token>`. The app supplies this header after sign-in. A direct unauthenticated request to `/` returns `401`. FastAPI’s interactive documentation is available at `http://127.0.0.1:8000/docs`.
 
-### API and demo controls
+### 4.1 API and demo controls
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ To move the purifier manually, send `{"mode":"manual"}` to `/mode` and check `/s
 
 `AIR_PURIFIER_DEMO_ADMIN_SUB` is a backend environment variable for the authorized Cognito subject. **Advance to 11:30** runs simulation ticks in batches and pauses the clock at the target. A demo reset starts a fresh run at midnight with the clock paused while preserving the previous run’s database records.
 
-## Forecasting and evaluation
+## 5. Forecasting and evaluation
 
 The generator runs six synthetic household activity profiles for 60 virtual days each. It stores **155,520** simulated concentration records (`6 × 60 × 144 timestamps × 3 rooms`) and keeps the purifier’s simulated observations separately. Eligible room-time pairs produce **148,752** supervised examples. Each example combines information available at the reference time with the simulated concentration 30 minutes later as its label.
 
@@ -96,7 +96,7 @@ python -m ai.train_model
 python -m ai.evaluate_policies
 ```
 
-## SQLite history and verification
+## 6. SQLite history and verification
 
 The default database is `backend/data/app.db`. Set `AIR_PURIFIER_DB_PATH` to use another writable file. Records are grouped by `run_id` and virtual day. The same run continues across midnight, and reset creates a new run ID. Stored records survive resets and restarts. A restart begins a fresh live simulation, and the app’s `/history` endpoint reads the live simulator’s activity history. The database supports inspection of stored runs, and its past observations feed the live forecast for the current run.
 
@@ -110,7 +110,7 @@ python -m backend.show_records
 
 The verification commands use temporary databases. The inspector reads an initialized database. See the [database notes](backend/README_DB.md) for migration details and inspection options. Keep local database files, environment files, and credentials out of commits.
 
-## Repository guide
+## 7. Repository guide
 
 | Path | Contents |
 | --- | --- |
@@ -121,7 +121,7 @@ The verification commands use temporary databases. The inspector reads an initia
 | [`unity/`](unity/) | Unity 3D viewer with Cognito sign-in, live purifier tracking, and room air quality. |
 | [`docs/`](docs/) | Course reports and system documentation. |
 
-## Team
+## 8. Team
 
 | Member | Responsibilities |
 | --- | --- |
