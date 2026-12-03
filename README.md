@@ -4,6 +4,11 @@ LG Airy is a software prototype for an autonomous mobile air purifier. In a simu
 
 This project was developed for the Software Engineering course in the Department of Information Systems at Hanyang University, in collaboration with LG Electronics.
 
+
+<p align="center">
+  <img src="docs/automatic-movement.webp" width="600">
+</p>
+
 ## How it works
 
 1. **Simulate and measure.** The simulator models household activities, natural decay, and purification in the living room, kitchen, and bedroom. An initial patrol collects a reading for each room. The purifier measures on arrival and remeasures periodically while it stays in a room.
