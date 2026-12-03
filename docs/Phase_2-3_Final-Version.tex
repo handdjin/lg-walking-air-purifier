@@ -1,0 +1,1896 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage[T1]{fontenc}
+\usepackage{array,booktabs,url}
+\usepackage{float}
+\raggedbottom
+\newlength{\tablebodywidth}
+\newcommand{\pmfine}{\ensuremath{\mathrm{PM}_{2.5}}}
+\newcommand{\pmunit}{\ensuremath{\mu\mathrm{g}/\mathrm{m}^3}}
+% Place PNG or PDF figure files next to this source. The basenames appear in
+% the figure commands. The document also typesets without the image files.
+\newcommand{\reportfigure}[1]{%
+  \IfFileExists{#1.png}{\includegraphics[width=.94\columnwidth,height=.34\textheight,keepaspectratio]{#1.png}}{%
+    \IfFileExists{#1.pdf}{\includegraphics[width=.94\columnwidth,height=.34\textheight,keepaspectratio]{#1.pdf}}{%
+      \fbox{\parbox[c][18mm][c]{.82\columnwidth}{\centering\footnotesize Original figure\par\texttt{#1}}}}}}
+\begin{document}
+\title{Proactive Autonomous Navigation System for Air Purifiers}
+\author{
+\IEEEauthorblockN{Haewon Kwon}
+\IEEEauthorblockA{\textit{Department of Information Systems}\\
+\textit{Hanyang University}\\
+Seoul, Republic of Korea\\
+hw030302@hanyang.ac.kr}
+\and
+\IEEEauthorblockN{Dongjin Son}
+\IEEEauthorblockA{\textit{Department of Information Systems}\\
+\textit{Hanyang University}\\
+Seoul, Republic of Korea\\
+djson322@hanyang.ac.kr}
+\and
+\IEEEauthorblockN{Yena Jo}
+\IEEEauthorblockA{\textit{Department of Information Systems}\\
+\textit{Hanyang University}\\
+Seoul, Republic of Korea\\
+yena1743@hanyang.ac.kr}
+}
+\maketitle
+
+\begin{abstract}
+This project implements an AI-based proactive autonomous mobile air purification system in a three-room virtual home. A Random Forest model predicts the \pmfine{} concentration of each room 30 minutes ahead, and an autonomous controller selects destinations by combining predicted pollution with travel time computed by D* Lite pathfinding. Purification starts and stops according to measured concentrations. Through a FastAPI backend, the LG Airy application provides Cognito authentication, real-time monitoring, automatic and manual modes, device start, stop, and return-to-dock controls, and activity history, while measurement, prediction, decision, and activity records are stored across days in an SQLite database. The model was trained on six synthetic household profiles of 60 days each and achieved a test MAE of 0.571 \pmunit{}, lower than the 1.397 of the latest-measurement baseline. In a nine-day consecutive synthetic scenario, the AI policy achieved a lower mean \pmfine{} (10.87 vs. 11.27 \pmunit{}) and fewer above-threshold room-minutes (120.2 vs. 136.9) than a 20-minute fixed patrol, with about 70\% shorter travel distance. Its effect in real homes has not been verified.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Air Quality Prediction, Machine Learning, Autonomous Navigation, Proactive Purification, Simulation
+\end{IEEEkeywords}
+
+\begin{table}[H]
+\caption{Project Team Roles}
+\label{tab:t0}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.220\tablebodywidth}>{\raggedright\arraybackslash}p{0.180\tablebodywidth}>{\raggedright\arraybackslash}p{0.600\tablebodywidth}}
+\toprule
+\textbf{Role} & \textbf{Name} & \textbf{Responsibilities} \\
+\midrule
+User & Yena Jo & Evaluates app usability, tests monitoring and control functions, and provides user feedback. \\
+\midrule[0.2pt]
+Customer & Yena Jo & Reviews requirements and objectives. Develops synthetic data, forecasting, and comparative evaluation. \\
+\midrule[0.2pt]
+Software Developer & Haewon Kwon & Develops the simulation, environment, navigation, movement, and purification components and coordinates integration. \\
+\midrule[0.2pt]
+Development Manager & Dongjin Son & Develops the mobile app and integration, coordinates schedules and GitHub collaboration, and oversees documentation and deliverables. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Introduction}
+
+\subsection{Motivation}
+
+1) Indoor air quality changes over time and between rooms as household activities occur. Cooking, living-room cleaning, and bedding preparation can produce different concentration patterns. A multiroom system must therefore consider when and where pollution develops rather than relying on conditions at one fixed location. This project represents those activities in a reproducible virtual residence.
+
+2) A stationary purifier cannot autonomously relocate when another room requires attention. Manual relocation increases user effort, while fixed patrols may cause unnecessary movement. With only an onboard sensor, a mobile purifier also lacks fresh measurements in unvisited rooms. These constraints motivate forecasting from previously obtained observations and selecting destinations before anticipated pollution becomes severe.
+
+\subsection{Problem Statement (Client's Needs)}
+
+\subsubsection{Physical Limitations of Stationary Air Purifiers in Multiroom Environments}
+
+A purifier installed in one room cannot directly respond to pollution in another room. Installing a unit in every room increases cost and space requirements, while sharing one unit requires the user to move it manually. Therefore, a single purifier must be able to move by itself to the room that needs purification.
+
+\subsubsection{Limitations of Reactive Air Purification Based on Current Air Quality}
+
+Responding only after a measured concentration rises delays purification, and it is difficult even to know whether a room is polluted if the purifier has not recently visited it. Therefore, the system must predict the future pollution of each room from previous measurements and time-of-day activity patterns and respond in advance.
+
+\subsubsection{Unnecessary Movement and Inefficient Purification Destination Selection}
+
+Patrolling rooms in a fixed order causes unnecessary movement, while always choosing the room with the highest forecast ignores travel cost. Therefore, the destination must be selected by considering both predicted pollution and travel time, and the purifier must be able to wait when no movement is needed.
+
+\subsubsection{Need for Autonomous Decision-Making and Replanning in Dynamic Environments}
+
+Actual air quality may differ from forecasts, and old measurements may not represent current conditions. A passage may also become blocked during movement, making the original route unusable. Therefore, the purifier must reconsider its destination using new measurements and, when a route is blocked, find a new route from its current position.
+
+\subsubsection{User Burden in Air Purifier Management and the Need for Automatic Control}
+
+Deciding the purifier's destination every time is burdensome for users. Therefore, the purifier must select destinations and operate by itself, while the user checks its location, air quality, forecasts, and activity history in the app. When needed, the user must be able to choose a room directly, stop the device, or send it back to the charging dock.
+
+\subsection{Solution}
+
+This project proposes an AI-based proactive autonomous mobile air purification system operating in a virtual home. The system connects room-level air-quality prediction, destination selection, pathfinding, local measurement, and a mobile application. Prediction is used to move before pollution becomes severe, and purification is decided by the concentration measured after arrival.
+
+\subsubsection{AI-Based Future Air Quality Prediction and Proactive Purification}
+
+Every 10 minutes, a Random Forest model predicts the \pmfine{} concentration of the three rooms 30 minutes ahead. Its inputs are the room, time, the latest measurement and its age, and summaries of up to 14 previous days of measurements stored in SQLite. Forecasts are used to choose the room to visit, and purification starts when the measured concentration is at least 20 \pmunit{} and stops at 15 \pmunit{} or below.
+
+\subsubsection{Autonomous Navigation and Adaptive Control}
+
+The controller selects a destination using a score equal to the predicted concentration minus travel time, and stays in the current room or waits when no movement is needed. Routes are computed with the D* Lite algorithm, and when a passage is blocked during movement, a new route is found from the current position. Additional movement is limited for 10 minutes after arrival to prevent frequent destination changes, and rooms whose measurements are old are revisited to refresh them.
+
+\subsubsection{Real-Time Monitoring and User Control}
+
+The LG Airy application shows Cognito-authenticated users the purifier's position and route, measured and predicted values for each room, and the reason for the AI's destination decision on a live floor plan. Users can switch between automatic and manual modes, select a room directly in manual mode, and start, stop, or return the device to its charging dock. The application communicates over HTTPS with a FastAPI server deployed on Amazon EC2, and the History screen shows movement, measurement, and purification records.
+
+\subsection{Research on Any Related Software}
+
+\subsubsection{SK Intellix NAMUHX}
+
+\emph{a. Function}
+
+NAMUHX, a wellness robot by SK Intellix, provides an ``Air Solution'' function that moves around the home and purifies areas with poor air. When an air sensor detects pollution, it calls the robot, which avoids obstacles using a previously learned map of the home, moves to the location, and performs intensive purification. It also provides a voice-command follow-me function and a vital-sign check that measures body temperature, heart rate, and stress index \cite{ref21}.
+
+\emph{b. Similarity with our Service}
+
+Both systems use a single purifier that moves around the home by itself to purify polluted areas. Both also aim to overcome, through autonomous movement, the limitation of stationary purifiers that can respond only at their installed location.
+
+\emph{c. Difference from our Service}
+
+In NAMUHX, the robot moves to a location after an air sensor detects pollution. In contrast, our system predicts \pmfine{} concentrations 30 minutes ahead with AI trained on room-level measurement history and time-of-day activity patterns, and selects a destination before pollution becomes severe by considering both predicted concentration and travel cost.
+
+\subsubsection{LG PuriCare AI Objet Collection 360\textdegree{} Air Purifier M7}
+
+\emph{a. Function}
+
+The LG PuriCare AI Objet Collection 360\textdegree{} Air Purifier M7 monitors indoor air quality and automatically adjusts purification intensity. Its AI Custom Operation function learns indoor air-quality patterns, predicts pollution changes, and optimizes purification accordingly \cite{ref1,ref2,ref3}.
+
+\emph{b. Similarity with our Service}
+
+Both systems use AI-based air-quality prediction to improve purification efficiency. They aim to respond to anticipated pollution rather than relying solely on current air-quality measurements.
+
+\emph{c. Difference from our Service}
+
+LG M7 uses predicted air-quality changes to adjust purification intensity at its installed location. In contrast, our system predicts room-level \pmfine{} concentrations 30 minutes ahead and autonomously moves to the room requiring purification, considering both predicted pollution risk and travel cost.
+
+\subsubsection{ECOVACS AIRBOT Z1}
+
+\emph{a. Function}
+
+ECOVACS AIRBOT Z1 is an autonomous mobile air-purification robot that maps indoor spaces and navigates to designated areas. Its Linked Purification function allows the robot to automatically move to a specific area and begin purification when a connected air-quality monitor detects pollution above a configured threshold \cite{ref4}.
+
+\emph{b. Similarity with our Service}
+
+Both systems combine autonomous navigation and air purification. They can move between indoor areas and perform purification based on air-quality information.
+
+\emph{c. Difference from our Service}
+
+ECOVACS AIRBOT Z1 initiates movement when a connected monitor detects that air pollution has reached a predefined threshold. In contrast, our system uses AI to predict \pmfine{} concentrations 30 minutes ahead and proactively selects a destination before the anticipated pollution increase. It also considers travel cost when determining the destination. Another difference is that our system does not place a separate monitor in each room; it estimates the state of unvisited rooms only from the onboard sensor's measurement history and forecasts.
+
+\section{Requirements}
+
+\subsection{Application Launch and User Login}
+
+\subsubsection{Initial Access}
+
+When the application starts, it must check whether a saved login session exists. It must show the login screen if there is no session and the main screen otherwise. The server must independently verify the access token of every request.
+
+\subsubsection{Login Information and Validation}
+
+The login screen must provide an email field, a masked password field, and a Sign In button. Empty inputs and invalid email formats must be rejected before authentication is requested. New users must be able to sign up, confirm their account with a verification code sent by email, and request the code again.
+
+\subsubsection{Authentication Result and Logout}
+
+On successful authentication, the application must move to the main screen; on failure, it must show an error message. Logging out must clear the session and return to the login screen. The server must reject requests with missing or invalid tokens.
+
+\subsection{Main Dashboard and Device Control}
+
+\subsubsection{Main Screen}
+
+After login, the dashboard must show the three-room map, the purifier's position and route, the operating mode, and the current status. The walls, doors, and obstacles on the map must match the map used for navigation, and measured and predicted values must be displayed separately.
+
+\subsubsection{Device Control}
+
+Users must be able to start or stop the purifier and send it back to the charging dock. When stopped, it must stop moving, measuring, and purifying in place; after returning to the dock, it must wait there until started again. Virtual time and indoor pollution must keep changing even while the device is stopped.
+
+\subsubsection{Mode Selection}
+
+In automatic mode, the controller must select destinations; in manual mode, the user must be able to choose a room directly. A mode change requested during movement must be applied after the current movement ends. In both modes, purification must be decided by measured values.
+
+\subsection{Virtual Indoor Air Quality and Measurement}
+
+\subsubsection{Air Quality Changes over Time}
+
+The \pmfine{} of each room must change according to cooking, cleaning, bedding preparation, natural decay, and purification. Activity start times and durations must differ from day to day and be reproduced identically for the same seed.
+
+\subsubsection{Training Data Preparation}
+
+Sixty days of virtual data must be generated for each of six households with different living patterns. The actual concentrations of the three rooms must be recorded at 10-minute intervals (155,520 records in total), and the values actually measured by the purifier and the training samples must be stored in separate files.
+
+\subsubsection{Measurement Constraints}
+
+The purifier must measure only the concentration of the room where it is located. Unvisited rooms must keep their last measured value and measurement time. Actual concentrations must be used only for training labels and evaluation, not for prediction inputs or the application screen.
+
+\subsection{Future Air Quality Prediction}
+
+\subsubsection{Prediction Request and Result}
+
+The trained model must predict the \pmfine{} of each room 30 minutes ahead every 10 minutes. Automatic destination selection must use the forecast only when it has been generated successfully.
+
+\subsubsection{Input Information}
+
+The input must consist of eight items: room ID, hour, minute, last measured \pmfine{}, minutes since measurement, days observed, historical mean, and polluted-day ratio. Historical summaries must be computed from up to 14 previous days of measurements stored in the database. Day of week, household ID, actual concentrations of unvisited rooms, and future activity schedules must not be used as inputs.
+
+\subsubsection{Prediction Status}
+
+When prediction is not possible, the values must be left empty and the reason reported as a status. If a room has not yet been measured that day, an initial patrol must first measure all rooms.
+
+\subsection{Autonomous Movement and Proactive Purification}
+
+\subsubsection{Destination Selection}
+
+Among reachable rooms whose predicted concentration is at least 20 \pmunit{}, the automatic controller must select the room with the highest score, defined as the predicted concentration minus travel time. If no room qualifies, the purifier must stay in the current room or wait.
+
+\subsubsection{Route and Movement}
+
+D* Lite must compute a route that avoids walls and obstacles, and the purifier must move one cell per tick. If a passage is blocked during movement, the route must be recomputed from the current position, and the purifier must stop in place if no route exists. A request for an unreachable destination must preserve the existing state.
+
+\subsubsection{Purification after Arrival}
+
+On arrival, the purifier must immediately measure the room's concentration. Purification must start when the measured concentration is at least 20 \pmunit{} and stop at 15 \pmunit{} or below. The purifier must not purify while moving, and even after arriving early based on a forecast, it must not start purification if the measured concentration is below 20 \pmunit{}.
+
+\subsubsection{Preventing Frequent Movement and Revisiting}
+
+The purifier must not move automatically again for 10 minutes after arrival, and a route already in progress must not be replaced by a new decision. When there is no room to move to and the purifier is not purifying, it must revisit a room whose measurement is older than a set time (120 minutes on days 1--7 and 180 minutes afterward) to refresh the measurement.
+
+\subsection{Monitoring, Records, and User Feedback}
+
+\subsubsection{Real-Time Visualization}
+
+The dashboard must display the position, destination, and measured and predicted values. It must also display the device state (idle, moving, measuring, purifying, stopped, returning to dock), and each measurement must be shown with its age.
+
+\subsubsection{Decision Explanation and Records}
+
+The application must show the latest AI destination decision with its reason, virtual time, as well as a record of movement, arrival, measurement, and purification events. Measurement, prediction, decision, and activity records must be stored by day in an SQLite database and remain after a reset or server restart.
+
+\subsubsection{Communication Failures}
+
+When a request fails, the application must report the offline state or the command failure. Reconnecting must reload the current server state without starting a new simulation, and polling requests must not overlap.
+
+\subsection{Evaluation of the Proactive Strategy}
+
+\subsubsection{Comparison Conditions}
+
+The AI policy must be compared with a fixed patrol departing every 20 minutes (living room\ensuremath{\rightarrow}kitchen\ensuremath{\rightarrow}bedroom) under the same map, activity schedule, initial state, movement speed, and measurement and purification rules. The evaluation must use a nine-day consecutive scenario and record the model and source versions used.
+
+\subsubsection{Performance Metrics}
+
+Mean \pmfine{}, room-minutes above 20 \pmunit{}, cumulative excess pollution, and travel distance must be compared. Prediction accuracy (MAE) must be evaluated separately on days not used for training.
+
+\section{Development Environment}
+
+\subsection{Choice of Software Development Platform}
+
+1. Development Platform
+
+(a) Development uses the team members' Apple MacBook Air laptops (M2--M3, 8--16 GB RAM, macOS Ventura, Sequoia, and Tahoe).
+
+(b) macOS was chosen as the development platform because every team member already owns a MacBook, so no additional equipment is needed, and the Python backend and Expo development tools can run in one environment while the app is tested directly on iOS devices with Expo Go.
+
+(c) The target platforms of the service are iOS and Android mobile applications. Without physical purifier hardware, the purifier's movement, measurement, and purification are implemented as a Python simulation.
+
+(d) The backend server is deployed on Amazon EC2 (Linux), a commercial cloud, so that users can connect over HTTPS without being on the same network. User authentication is handled by AWS Cognito.
+
+2. Programming Languages
+
+\subsubsection{Python \cite{ref5}}
+
+(a) Synthetic data generation, feature preparation, Random Forest training and inference, the air-quality environment, destination control, D* Lite pathfinding, the FastAPI server, and SQLite record storage are implemented in Python.
+
+(b) The training pipeline is built with scikit-learn, pandas, NumPy, and joblib. Because the data generator and the runtime simulator share the same Python code, the environment and measurement rules are consistent.
+
+(c) Python was chosen for its rich machine-learning libraries and because simulation and control can be integrated in one language.
+
+\subsubsection{TypeScript}
+
+(a) Mobile screens, navigation, the authentication flow, API requests, and simulation state types are implemented in TypeScript.
+
+(b) Room measurements, forecasts, operating modes, and device states are defined as types to keep data formats consistent between the application and the server.
+
+(c) TypeScript was chosen because, with React Native and Expo, iOS and Android applications can be developed from a single codebase.
+
+3. Development Tools and Technologies
+
+\subsubsection{React Native + Expo --- Mobile Application Development \cite{ref7,ref8}}
+
+(a) The login, sign-up, Home, and History screens of the LG Airy application are implemented with React Native 0.88.1 and Expo \textasciitilde{}58.0.23.
+
+(b) Expo Router handles screen navigation and login-based access control, and Expo Go is used for testing on physical devices.
+
+(c) Shared UI components and a floor-plan component compose the automatic/manual mode, device control, and monitoring screens.
+
+\subsubsection{FastAPI --- Backend Development \cite{ref9}}
+
+(a) FastAPI provides map, status, prediction, history, mode, movement, and device-control APIs and runs the shared simulation loop.
+
+(b) The prediction model, simulator, controller, and SQLite recording module run in the same Python process. Cognito access-token verification is applied to every API as a FastAPI dependency.
+
+(c) Communication with the application uses a REST API and HTTP polling.
+
+\subsubsection{scikit-learn --- Machine Learning \cite{ref6,ref13}}
+
+(a) The RandomForestRegressor of scikit-learn 1.7.2 and one-hot encoding of the room ID are combined into one pipeline.
+
+(b) Two maximum-depth settings (8 and unlimited) are compared by validation MAE to select the model, which is finally evaluated on test data and saved.
+
+(c) The final model uses 120 trees, a minimum of three samples per leaf, and random seed 42.
+
+\subsubsection{Pandas + NumPy --- Data Processing and Analysis}
+
+(a) Pandas and NumPy are used for CSV processing, numerical validation, feature and label separation, error calculation, and result analysis.
+
+(b) Simulated actual concentrations, actual visit measurements, and training samples are managed in separate files, and future values are excluded from input features.
+
+(c) Data processing and model evaluation are performed in Python, so results can be reproduced in the same environment as the simulator.
+
+\subsubsection{D* Lite Algorithm --- Autonomous Pathfinding \cite{ref12}}
+
+(a) simulation/pathfinding.py computes the purifier's route with D* Lite.
+
+(b) It uses a Manhattan-distance heuristic on a four-connected unit-cost grid and keeps the result of a backward search from the goal.
+
+(c) When a passage is blocked or reopened during movement, it updates the route by repairing only the affected part instead of recomputing the whole route.
+
+\subsubsection{Python Simulation --- Virtual Environment \cite{ref5}}
+
+(a) The simulation models a three-room home, 10-second movement steps, 1-minute concentration updates, local measurement, purification, and return to the charging dock.
+
+(b) Seed-based event schedules allow experiments to be repeated under the same conditions.
+
+(c) At the end of a day, the simulation moves to the next day and resets concentrations and position.
+
+\subsubsection{SQLite --- Database \cite{ref10}}
+
+(a) Operating records are stored in five tables: runs, measurements, predictions, decisions, and activity events.
+
+(b) Records are separated by day, remain after a reset or server restart, and are used to load up to 14 previous days of measurements of the same run for prediction.
+
+(c) User accounts and passwords are not stored; account management is handled by Cognito.
+
+\subsubsection{HTTP Polling --- Real-Time Communication}
+
+(a) HTTP polling periodically retrieves the simulation state, measurements, forecasts, and operating records.
+
+(b) The Home screen requests the state every second, and the History screen requests records every five seconds.
+
+(c) HTTP polling was chosen because it keeps the server connection simple while updating the screen in near real time.
+
+\subsubsection{Figma --- UI/UX Design}
+
+(a) The login, Home, and History screens of the LG Airy application were designed in Figma.
+
+(b) Separate screen states were designed for loading, offline, automatic/manual, moving, measuring, purifying, stopped, and returning to dock.
+
+\subsubsection{VS Code --- Code Editor}
+
+(a) VS Code is used to edit Python and TypeScript code and documents and to run terminal commands.
+
+(b) The backend, simulator, training scripts, and mobile application are managed together in one editor.
+
+\subsubsection{Git + GitHub --- Version Control and Collaboration}
+
+(a) Code, model artifacts, reports, and team changes are managed with Git and GitHub.
+
+(b) All team members work on the shared main branch and synchronize changes with git pull --rebase before pushing.
+
+(c) The LaTeX sources of the reports are managed in the docs/ folder.
+
+\subsubsection{ChatGPT/Codex --- AI-Assisted Development}
+
+(a) ChatGPT/Codex is used for code understanding, drafting implementations, and debugging.
+
+(b) Generated code is reviewed by team members and executed to verify its behavior.
+
+\subsubsection{AWS EC2 --- Cloud Computing \cite{ref14}}
+
+(a) Amazon EC2 provides a cloud-based computing environment for the backend server, AI prediction model, and simulation engine.
+
+(b) Thanks to cloud deployment, the mobile application can access the backend server without being connected to the same local network.
+
+(c) The backend application runs with Uvicorn, and systemd manages automatic startup and process execution.
+
+\subsubsection{AWS Cognito \& Amplify --- User Authentication \cite{ref15,ref16}}
+
+(a) AWS Cognito provides sign-up, email verification, login, and token-based authentication.
+
+(b) AWS Amplify connects the mobile application to the Cognito User Pool.
+
+(c) The backend verifies JWT access tokens to prevent unauthorized access to protected APIs.
+
+\subsubsection{Nginx --- Reverse Proxy \cite{ref17}}
+
+(a) Nginx receives external HTTPS requests and forwards them to the FastAPI application running on local port 8000.
+
+(b) It separates external network communication from internal application execution.
+
+\subsubsection{DuckDNS \& Certbot --- Secure Network Communication}
+
+\cite{ref19,ref20}
+
+(a) DuckDNS provides a domain name mapped to the IP address of the cloud server.
+
+(b) Certbot is used to obtain and configure TLS certificates.
+
+(c) HTTPS encrypts communication between the mobile application and the backend server.
+
+4. Development Environment Specifications
+
+\begin{table}[H]
+\caption{Development Environment Specifications}
+\label{tab:t1}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.330\tablebodywidth}>{\raggedright\arraybackslash}p{0.670\tablebodywidth}}
+\toprule
+\textbf{Item} & \textbf{Specification} \\
+\midrule
+Development hardware & Apple MacBook Air \\
+\midrule[0.2pt]
+Operating system & macOS Ventura 13.5, Sequoia 15.1, Tahoe 26.5.1 \\
+\midrule[0.2pt]
+Processor & Apple M2--M3 \\
+\midrule[0.2pt]
+Memory & 8--16 GB RAM \\
+\midrule[0.2pt]
+Python & 3.13.2 \\
+\midrule[0.2pt]
+Node.js & v22.14.0 \\
+\midrule[0.2pt]
+npm & 10.9.2 \\
+\midrule[0.2pt]
+Mobile framework & React Native 0.88.1, Expo \textasciitilde{}58.0.23 \\
+\midrule[0.2pt]
+Backend framework & FastAPI, Uvicorn \\
+\midrule[0.2pt]
+Machine learning & scikit-learn 1.7.2 \\
+\midrule[0.2pt]
+Database & SQLite \\
+\midrule[0.2pt]
+Communication & HTTPS, REST API, HTTP polling \\
+\midrule[0.2pt]
+Cloud infrastructure & Amazon EC2 \\
+\midrule[0.2pt]
+Authentication & AWS Cognito, AWS Amplify \\
+\midrule[0.2pt]
+Reverse proxy & Nginx \\
+\midrule[0.2pt]
+Development tools & VS Code, Git, GitHub, ChatGPT/Codex \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+5. Cost Estimation
+
+\begin{table}[H]
+\caption{Estimated Development Cost}
+\label{tab:t2}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.500\tablebodywidth}>{\raggedright\arraybackslash}p{0.500\tablebodywidth}}
+\toprule
+\textbf{Resource} & \textbf{Estimated Cost} \\
+\midrule
+Existing Apple MacBook Air & No additional cost \\
+\midrule[0.2pt]
+Python and libraries & Free \\
+\midrule[0.2pt]
+React Native, Expo & Free \\
+\midrule[0.2pt]
+FastAPI, SQLite & Free \\
+\midrule[0.2pt]
+VS Code, Git, GitHub & Free \\
+\midrule[0.2pt]
+Figma & Free student plan \\
+\midrule[0.2pt]
+ChatGPT Plus (Codex) & US\$20 per account per month \\
+\midrule[0.2pt]
+AWS (EC2, Cognito) & Usage-based billing \\
+\midrule[0.2pt]
+Nginx, Uvicorn & Free \\
+\midrule[0.2pt]
+DuckDNS & Free \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Because existing laptops and free open-source tools are used, there are no hardware or license costs. The paid items are the ChatGPT Plus subscription and AWS usage, and the AWS cost depends on the instance type and running time.
+
+\subsection{Software in Use}
+
+1. Existing software and technologies: Rather than creating new algorithms, this project integrates proven learning and pathfinding techniques. Random Forest predicts concentrations, D* Lite computes routes, and the Python simulation executes movement, measurement, and purification. Cognito/Amplify, FastAPI, and Expo handle authentication and application integration.
+
+2. Main algorithms and software
+
+\subsubsection{Random Forest}
+
+Random Forest is an ensemble model that averages the predictions of many decision trees. The room ID is one-hot encoded and fed together with seven numerical inputs into scikit-learn's RandomForestRegressor, and the trained pipeline is saved as uniform20\_\allowbreak{}model.joblib \cite{ref6,ref13}.
+
+\subsubsection{D* Lite Algorithm}
+
+D* Lite is an incremental pathfinding algorithm that searches backward from the goal and keeps previous search results. It finds the shortest obstacle-avoiding path on a four-connected grid floor plan and, when passage states change, recomputes only the affected part. Travel time is computed from the number of cells in the route \cite{ref12}.
+
+\subsubsection{Python Simulation}
+
+The Python simulation provides the home environment and purifier behavior shared by training data generation and runtime control. It separates actual concentrations from measurement records so that information unavailable to the purifier does not enter the prediction inputs.
+
+\subsection{Task Distribution}
+
+The responsibilities of each team member are shown in the following table.
+
+\begin{table}[H]
+\caption{Task Distribution}
+\label{tab:t2b}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.180\tablebodywidth}>{\raggedright\arraybackslash}p{0.220\tablebodywidth}>{\raggedright\arraybackslash}p{0.600\tablebodywidth}}
+\toprule
+\textbf{Name} & \textbf{Area} & \textbf{Main Tasks} \\
+\midrule
+Haewon Kwon & Simulation & Virtual home map, air-quality environment model, D* Lite pathfinding, movement, measurement, and purification logic, autonomous controller \\
+\midrule[0.2pt]
+Dongjin Son & Mobile app, cloud & LG Airy app UI/UX and screens, device control, backend integration, Cognito authentication, EC2 deployment (Nginx, HTTPS) \\
+\midrule[0.2pt]
+Yena Jo & Data, AI & Synthetic data generation, Random Forest training and prediction, policy evaluation, SQLite record storage \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Specifications}
+
+\subsection{System Composition and Operation}
+
+\subsubsection{System Components}
+
+The system consists of the LG Airy React Native/Expo application, a FastAPI backend, a Python simulator, the trained Random Forest pipeline, destination selection and D* Lite pathfinding modules, and an SQLite database. Cognito handles user authentication, and the backend runs on Amazon EC2. All authenticated clients operate one shared simulator.
+
+\subsubsection{Data Exchange}
+
+The application attaches a Cognito access token to REST requests. Home reads the status every second, and History reads events every five seconds. The execution flow is authentication, dashboard loading, environment update, 10-minute prediction, destination decision, movement, arrival measurement, purification, record storage, and screen update.
+
+\subsubsection{State Management}
+
+The simulator tracks whether time is running and whether the day has ended, and separately manages the device state as one of running, stopped, returning, or docked. Simulation time and indoor pollution keep changing regardless of the device state. The selected mode and active mode are distinguished so that a mode changed during movement is applied after arrival. The FastAPI lifespan creates a single update loop. At the end of a day, the day's run record is closed in SQLite, and the next day starts at the charging dock in the running state.
+
+\subsubsection{Cloud Deployment and Communication}
+
+The backend system is deployed on Amazon EC2. The mobile application communicates with the backend over HTTPS, and Nginx forwards incoming requests to the FastAPI application. User authentication is managed by AWS Cognito. \cite{ref14,ref17}
+
+\subsection{Authentication and User Control}
+
+\subsubsection{Access Process}
+
+The root layout checks whether a session exists and protects the main screens. Amplify handles Cognito sign-in, new-password challenges, and unconfirmed accounts. The backend verifies access tokens using Cognito's JWKS and RS256 signature, issuer, expiration time, token type, and client ID. \cite{ref15,ref16}
+
+\subsubsection{Dashboard Composition}
+
+The Home screen shows the map and purifier position, device state, current activity and destination, measured and predicted values for each room, and device control buttons. It also provides loading, connection-failure, and reconnect screens. The purifier position uses backend coordinates directly.
+
+\subsubsection{Control Operations}
+
+Device start (/device/start) resumes operation from the stopped or docked state and immediately measures the current room at the stopped position. Stop (/device/stop) halts movement, measurement, and purification; the remaining route is kept and resumed when the device starts again. Return to dock (/device/dock) turns purification off, moves to the charging dock, and waits there until started again. No automatic decisions are made in the stopped, returning, or docked states. Manual destinations are accepted only when both the selected and active modes are manual. Only the demo administrator account can request run start, reset, and advancing to the demo time (11:30).
+
+\subsection{Virtual Environment and Air Quality}
+
+\subsubsection{Apartment Representation}
+
+house\_\allowbreak{}map.json defines a 15$\times$11 grid, three rooms, walkable cells, doors, fixed obstacles, room boundaries, a target coordinate for each room, and the charging dock in a corner of the living room. The simulator, travel-time estimation, D* Lite pathfinding, and the application all use this common map.
+
+\subsubsection{Air Quality Engine}
+
+Each room starts at 10 \pmunit{}. For a current concentration C and per-minute emission E, the engine computes $U=C+E$ and $N=U-0.01\max(U-10,0)$. Without purification the result is N, and with s seconds of purification it is $\max\{5,N\cdot 0.95^{s/60}\}$. Cooking adds 3 per minute, and cleaning and bedding preparation add 2 per minute. The environment updates every minute and movement uses 10-second ticks; the seconds actually spent purifying while stationary are applied in the calculation.
+
+\subsubsection{Historical Dataset and Observation Records}
+
+generate\_\allowbreak{}data.py uses the same Simulator as online operation to generate 60 days of data for each of six activity profiles. The generated files contain 155,520 ground-truth rows, 51,840 observation rows, and 148,752 supervised rows. Each household has 25,920 room states at 10-minute intervals. Patrol arrival intervals, including travel time, follow a base 10 minutes, a slow 20 minutes, or irregular 10/20/30 minutes. Ground truth is used for future labels and evaluation, and visit measurements are used as features.
+
+\subsubsection{Local Sensing}
+
+The \pmfine{} of the current room and the measurement time are recorded at initialization, arrival at a destination, resuming operation, and stopping because a route was cut off. While stationary, the room is measured again every 600 seconds, and other rooms keep their last observation. All measurements are stored in the measurements table of SQLite.
+
+\subsection{AI Model Training and Prediction}
+
+\subsubsection{Training Target}
+
+The label target\_\allowbreak{}pm25\_\allowbreak{}30min is the simulated concentration of the target room 30 minutes after the reference time. Samples are created only after every room has an observation and only when the target time falls within the same day.
+
+\subsubsection{Feature Preparation and Validation}
+
+The inputs are room\_\allowbreak{}id, hour, minute, last\_\allowbreak{}measured\_\allowbreak{}pm25, minutes\_\allowbreak{}since\_\allowbreak{}measurement, days\_\allowbreak{}observed, historical\_\allowbreak{}mean, and polluted\_\allowbreak{}day\_\allowbreak{}ratio. For up to 14 previous measured days, the highest value observed within 15 minutes before or after the target time is selected for each day, and the count, mean, and ratio of values of at least 20 are computed. Without history, 0, -1, and -1 are used. For each household, days 1--42 are used for training, 43--51 for validation, and 52--60 for testing, giving 104,148/\allowbreak{}22,284/\allowbreak{}22,320 rows.
+
+\subsubsection{Model Application}
+
+The pipeline combines OneHotEncoder and RandomForestRegressor (120 trees, minimum leaf size 3, random seed 42). Depth 8 and unlimited depth were compared by validation MAE, and unlimited depth was selected. The backend loads ai/artifacts/uniform20\_\allowbreak{}model.joblib and predicts at every 10-minute boundary, computing historical features from up to 14 previous days of measurements stored in SQLite. The response includes the reference minute, target minute, status, and forecasts for the three rooms, and prediction results are stored in the predictions table. \cite{ref6}
+
+\subsubsection{Prediction Performance}
+
+The validation MAE is 0.5709 and the test MAE is 0.5707 \pmunit{}, about 59\% lower than the baseline that uses the latest measurement directly (1.3974).
+
+\subsection{Autonomous Navigation and Purification Control}
+
+\subsubsection{Room Selection}
+
+Every 10 minutes, rooms with a predicted \pmfine{} of at least 20 become candidates, and each candidate's score is computed as the predicted \pmfine{} minus travel time in minutes. Ties are broken by shorter travel time and then by room ID. A decision is one of move, stay, or wait, and it is stored with its reason and candidate details in the decisions table. No new movement is made for 10 minutes after arrival. While waiting and not purifying, the purifier revisits the room measured longest ago, using a threshold of 120 minutes on days 1--7 and 180 minutes from day 8. The whole process is shown in Fig.~\ref{fig:alg-decision}.
+
+\begin{figure}[H]
+\centering\footnotesize
+\fbox{\begin{minipage}{.92\columnwidth}
+\begin{algorithmic}[1]
+\FOR{every 10 minutes}
+\STATE Predict the 30-minute-ahead \pmfine{} of the three rooms using up to 14 previous days of records, and store it
+\IF{automatic mode, running, not moving, and 10 minutes passed since arrival}
+\STATE candidates $\leftarrow$ rooms with predicted \pmfine{} $\geq 20$
+\IF{no candidates}
+\STATE wait
+\ELSIF{highest-scoring room = current room}
+\STATE stay
+\ELSE
+\STATE move to the highest-scoring room
+\ENDIF
+\ENDIF
+\IF{waiting and not purifying}
+\STATE revisit the room measured longest ago if its age is at least 120 minutes (180 minutes from day 8)
+\ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{minipage}}
+\caption{10-minute prediction and destination decision algorithm.}
+\label{fig:alg-decision}
+\end{figure}
+
+\subsubsection{Pathfinding and Route Following}
+
+D* Lite uses unit movement cost and a Manhattan-distance heuristic on four-connected walkable cells. Each time the purifier moves one cell, the search start is updated, and when cells are blocked or reopened, only the changed cells are applied to recompute the remaining route. The same planner is also used for travel-time estimation. The movement and replanning process is shown in Fig.~\ref{fig:alg-route}. \cite{ref12}
+
+\begin{figure}[H]
+\centering\footnotesize
+\fbox{\begin{minipage}{.92\columnwidth}
+\begin{algorithmic}[1]
+\STATE On a destination request, compute a route with D* Lite; keep the current state if no route exists
+\FOR{every 10 seconds while running}
+\STATE move one cell and update the search start
+\IF{a cell is blocked or reopened}
+\STATE apply the changed cells and recompute the remaining route
+\IF{the route is cut off}
+\STATE stop in place and measure the current room
+\ENDIF
+\ENDIF
+\IF{the destination is reached}
+\STATE measure; start purification if $\geq 20$, stop if $\leq 15$
+\ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{minipage}}
+\caption{Movement and route replanning algorithm.}
+\label{fig:alg-route}
+\end{figure}
+
+\subsubsection{Arrival and Purification}
+
+On arrival, the purifier immediately measures the local concentration and updates the latest observation. Purification starts if the measured \pmfine{} is at least 20, stops if it is 15 or below, and keeps its previous state in between. Purification turns off when movement starts. Seconds spent purifying while stationary are applied at the next 1-minute update.
+
+\subsubsection{Exception Handling and Stability}
+
+Invalid or unreachable destinations do not change the existing route. Automatic decisions do not replace a route in progress, and a mode change during movement is applied after arrival. When a route is cut off, the purifier stops in place and measures, and no automatic movement is made in the stopped, returning, or docked states.
+
+\subsection{Monitoring, Data Management, and Operation}
+
+\subsubsection{Real-Time Screen}
+
+While focused, the Home screen polls the status every second and draws the purifier position, route and destination, device state, measured concentrations with their age, predicted concentrations, and current activity on the shared map. Other rooms keep their previous measurements until they are visited again.
+
+\subsubsection{Database Records}
+
+SQLite stores records by simulation day in the five tables shown in Table~\ref{tab:db}. Records remain after a server restart, and the historical features needed for prediction are computed from these records.
+
+\begin{table}[H]
+\caption{SQLite Table Composition}
+\label{tab:db}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.340\tablebodywidth}>{\raggedright\arraybackslash}p{0.660\tablebodywidth}}
+\toprule
+\textbf{Table} & \textbf{Stored Content} \\
+\midrule
+simulation\_\allowbreak{}runs & Run information, simulation day, status, model version \\
+\midrule[0.2pt]
+measurements & Room measurements and measurement times \\
+\midrule[0.2pt]
+predictions & 10-minute forecasts and input features \\
+\midrule[0.2pt]
+decisions & Move, stay, and wait decisions with reasons \\
+\midrule[0.2pt]
+activity\_\allowbreak{}events & Movement, arrival, purification, and device-control events \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{History and Explanation}
+
+GET /history returns the current day's event list, and the History screen refreshes it every five seconds. Events include start and stop, movement requests, arrivals, measurements, purification on and off, return to dock, route replanning, and end of day. The latest decision is included in status with a structured reason.
+
+\subsubsection{Network Failures}
+
+The API client attaches the Cognito access token and applies a 10-second request timeout. Home provides loading and offline feedback and a reconnect button, and notifies the user of command failures. A polling guard prevents overlapping requests, and reconnecting retrieves the current server state without starting a second server loop.
+
+\subsection{Performance Evaluation Specification}
+
+\subsubsection{Functional Checks}
+
+All 71 automated tests passed. They cover the air-quality update formula and schedule generation, observation isolation, comparison of D* Lite routes with breadth-first search (BFS) shortest paths for every pair of cells, replanning and route cut-off handling when obstacles appear, device stop, start, and return to dock, controller decision rules, and the fixed-patrol comparison tool.
+
+\subsubsection{Policy Comparison}
+
+The AI policy is compared with a fixed patrol that visits the living room, kitchen, and bedroom in turn every 20 minutes, under the same map, schedule, initial state, movement speed, and measurement and purification rules. Each policy runs for nine consecutive days in one home, using the normal schedule on days 1--6 and the late-dinner schedule on days 7--9. Actual concentrations are used only for evaluation, and both policies see only measurements. The evaluation metrics are mean \pmfine{}, room-minutes above 20 \pmunit{}, and travel distance.
+
+\section{Architecture Design and Implementation}
+
+\subsection{Overall architecture}
+
+The proposed system consists of a mobile application, an authentication module, a backend server, a data storage module, an AI prediction module, an autonomous controller, a simulation engine, an air environment module, a pathfinding module, and a house map module.
+
+The mobile application is implemented using React Native, Expo, and TypeScript, and user authentication is handled through AWS Cognito. Authenticated users communicate with the backend server through HTTPS-based REST APIs.
+
+The backend system is deployed on Amazon EC2, where Nginx forwards external HTTPS requests to the FastAPI server. The backend server integrates the AI prediction model, autonomous controller, and simulation engine to manage the overall operation of the system. The AI prediction module uses a Random Forest model to predict the \pmfine{} concentration of each room 30 minutes in advance. The autonomous controller determines the destination by considering predicted concentrations and travel costs. The simulation engine performs movement, air quality measurement, and purification using the D* Lite-based pathfinding module and the air environment module. The data storage module stores measurement, prediction, decision, and activity records in SQLite.
+
+Each module performs an independent role while being integrated through the backend server. This modular architecture facilitates the modification and extension of individual functions and improves system maintainability.
+
+\begin{figure}[H]
+\centering
+\reportfigure{system-architecture}
+\caption{System architecture.}
+\label{fig:system-architecture}
+\end{figure}
+
+\subsection{Directory Organization}
+
+The project consists of four major source code directories:
+
+mobile, backend, simulation, and ai. Each directory contains source code and components corresponding to the modules defined in the overall system architecture.
+
+\begin{table}[H]
+\caption{Repository Directory Organization}
+\label{tab:t3}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.300\tablebodywidth}>{\raggedright\arraybackslash}p{0.400\tablebodywidth}>{\raggedright\arraybackslash}p{0.300\tablebodywidth}}
+\toprule
+\textbf{Directory} & \textbf{Files} & \textbf{Modules} \\
+\midrule
+mobile/src/app/ & \_\allowbreak{}layout.tsx, login.tsx, signup.tsx & Mobile application, authentication \\
+\midrule[0.2pt]
+mobile/src/app/(main)/ & index.tsx, explore.tsx & Mobile application \\
+\midrule[0.2pt]
+mobile/\allowbreak{}src/\allowbreak{}components/\allowbreak{}airy/\allowbreak{} & floor-plan.tsx, auth-form.tsx, ui.tsx & Mobile application \\
+\midrule[0.2pt]
+mobile/src/lib/ & auth-session.ts, simulation.ts & Authentication, API \\
+\midrule[0.2pt]
+mobile/src/ & amplify-config.ts & Authentication \\
+\midrule[0.2pt]
+mobile/assets/airy/ & Icons and fonts & Mobile application \\
+\midrule[0.2pt]
+backend/ & main.py, auth.py, database.py, repository.py & Backend, authentication, data storage \\
+\midrule[0.2pt]
+simulation/ & simulator.py, environment.py, controller.py & Simulation, air environment, autonomous control \\
+\midrule[0.2pt]
+simulation/ & pathfinding.py, house\_\allowbreak{}map.py, house\_\allowbreak{}map.json & Pathfinding, house map \\
+\midrule[0.2pt]
+simulation/ & compare\_\allowbreak{}patrol.py & Policy evaluation \\
+\midrule[0.2pt]
+ai/ & generate\_\allowbreak{}data.py, train\_\allowbreak{}model.py, predict.py, evaluate\_\allowbreak{}policies.py & Data generation, model training, prediction, and policy evaluation \\
+\midrule[0.2pt]
+ai/data/ & Training, validation, and test datasets & Model training \\
+\midrule[0.2pt]
+ai/artifacts/ & uniform20\_\allowbreak{}model.joblib & AI prediction \\
+\midrule[0.2pt]
+docs/ & Project report files & Documentation \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Mobile Application Module \cite{ref7,ref8}}
+
+\subsubsection{Purpose and Functionality}
+
+The mobile application module provides an interface between users and the autonomous mobile air purification system. Users can monitor the current location and operating status of the air purifier, measured \pmfine{} concentrations, and future air quality predictions.
+
+Users can also switch between automatic and manual modes, select destinations for manual movement, and start, stop, or return the device to its charging dock.
+
+The Home screen retrieves the system status every second while active, whereas the History screen retrieves operation history every five seconds while active. The application visualizes the current location and movement path of the air purifier using spatial information received from the backend server.
+
+\subsubsection{Source Code and Components}
+
+\begin{table}[H]
+\caption{Mobile Application Components}
+\label{tab:t4}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+RootLayout (\_\allowbreak{}layout.tsx) & React component & Manages screen navigation and access control. \\
+\midrule[0.2pt]
+Home Screen (index.tsx) & Screen component & Provides air quality monitoring and system control. \\
+\midrule[0.2pt]
+History Screen (explore.tsx) & Screen component & Displays operation history. \\
+\midrule[0.2pt]
+FloorPlan (floor-plan.tsx) & React component & Visualizes the house map and movement paths. \\
+\midrule[0.2pt]
+simulationRequest() (simulation.ts) & Function & Handles backend API communication. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Origin and Implementation}
+
+\begin{table}[H]
+\caption{Mobile Technology Choices}
+\label{tab:t5}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.333\tablebodywidth}>{\raggedright\arraybackslash}p{0.333\tablebodywidth}>{\raggedright\arraybackslash}p{0.333\tablebodywidth}}
+\toprule
+\textbf{Technology} & \textbf{Origin} & \textbf{Reason} \\
+\midrule
+React Native & Meta & Cross-platform mobile development \\
+\midrule[0.2pt]
+Expo & Expo & Simplifies development and testing \\
+\midrule[0.2pt]
+TypeScript & Microsoft & Static type checking \\
+\midrule[0.2pt]
+Expo Router & Expo & Screen navigation and authentication-based access \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Existing frameworks provided by React Native and Expo were utilized, while the user interface, map visualization, system control, and API communication logic were specifically implemented for this project.
+
+The mobile application communicates with the FastAPI server through HTTPS-based REST APIs. HTTP polling was adopted to periodically update the system status without maintaining a persistent network connection.
+
+Technology sources: Official documentation of React Native, Expo, and TypeScript.
+
+\subsection{Authentication Module \cite{ref15,ref16}}
+
+\subsubsection{Purpose and Functionality}
+
+The authentication module manages user accounts and system access permissions. AWS Cognito provides user registration, email verification, sign-in, verification code resending, and sign-out functionality. After successful authentication, the mobile application includes a JWT access token in the Authorization header of each API request.
+
+The backend server uses Cognito's JSON Web Key Set (JWKS) to verify the RS256 signature, issuer, expiration time, token type, and client ID. Requests containing invalid tokens or missing authentication credentials receive an HTTP 401 response.
+
+\subsubsection{Source Code and Components}
+
+\begin{table}[H]
+\caption{Authentication Components}
+\label{tab:t6}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+LoginScreen (login.tsx) & React component & Handles user sign-in. \\
+\midrule[0.2pt]
+SignUpScreen (signup.tsx) & React component & Handles registration and email verification. \\
+\midrule[0.2pt]
+saveSession() (auth-session.ts) & Function & Stores authentication sessions. \\
+\midrule[0.2pt]
+getAccessToken() (auth-session.ts) & Function & Retrieves access tokens. \\
+\midrule[0.2pt]
+clearSession() (auth-session.ts) & Function & Clears authentication sessions. \\
+\midrule[0.2pt]
+Cognito configuration (amplify-config.ts) & Configuration & Configures the Cognito User Pool. \\
+\midrule[0.2pt]
+verify\_\allowbreak{}token() (auth.py) & Function & Verifies JWT access tokens. \\
+\midrule[0.2pt]
+can\_\allowbreak{}control\_\allowbreak{}demo() (auth.py) & Function & Checks whether the account is the demo administrator. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Origin and Implementation}
+
+AWS Cognito and AWS Amplify, provided by Amazon Web Services, were utilized for user authentication.
+
+AWS Cognito manages user accounts and issues authentication tokens, while AWS Amplify connects the mobile application to the Cognito User Pool.
+
+These technologies were selected to implement user authentication without developing a separate authentication server or password storage system. The authentication screens, session management, and backend token verification logic were specifically implemented for this project.
+
+Technology sources: Official documentation of Amazon Cognito and AWS Amplify.
+
+\subsubsection{Authentication and Authorization Flow}
+
+The authentication and authorization process is performed in the following order:
+
+1. The mobile application sends a sign-in request to AWS Cognito.
+
+2. AWS Cognito authenticates the user and returns an access token.
+
+3. The mobile application sends an API request containing the JWT access token to the FastAPI server.
+
+4. The backend retrieves the public keys from Cognito's JWKS when required.
+
+5. The backend verifies the access token using the public key and required token claims.
+
+6. If verification succeeds, the backend processes the request and returns an authorized response.
+
+Run start, reset, and demo-time advance requests are allowed only for the demo administrator account.
+
+\subsection{Backend Server Module \cite{ref9,ref18}}
+
+\subsubsection{Purpose and Functionality}
+
+The backend server module connects the mobile application, AI prediction model, autonomous controller, and simulation engine. It manages the overall execution of the system and processes requests from the mobile application.
+
+The server executes the simulation loop approximately once every second. When the simulation is running, each iteration advances the virtual time by 10 seconds by default.
+
+The backend server also manages operating modes, prediction results, autonomous movement decisions, and system status, and provides this information to the mobile application through REST APIs.
+
+\subsubsection{Source Code and Components}
+
+Source Code Location: backend/main.py
+
+\begin{table}[H]
+\caption{Backend Server Components}
+\label{tab:t7}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+lifespan() & Function & Manages the server lifecycle. \\
+\midrule[0.2pt]
+simulation\_\allowbreak{}loop() & Function & Periodically executes the simulation. \\
+\midrule[0.2pt]
+advance\_\allowbreak{}simulation() & Function & Advances virtual time and simulation state. \\
+\midrule[0.2pt]
+auto\_\allowbreak{}decision() & Function & Manages autonomous operation and movement timing. \\
+\midrule[0.2pt]
+status() & API handler & Returns system status and prediction results. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{API Implementation}
+
+\begin{table}[H]
+\caption{Simulation API Endpoints}
+\label{tab:t8}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.180\tablebodywidth}>{\raggedright\arraybackslash}p{0.240\tablebodywidth}>{\raggedright\arraybackslash}p{0.580\tablebodywidth}}
+\toprule
+\textbf{Method} & \textbf{Endpoint} & \textbf{Functionality} \\
+\midrule
+GET & /status & Retrieves the current system status. \\
+\midrule[0.2pt]
+GET & /map & Retrieves the virtual household map. \\
+\midrule[0.2pt]
+GET & /history & Retrieves the current day's operation history. \\
+\midrule[0.2pt]
+GET & /predict & Performs AI prediction. \\
+\midrule[0.2pt]
+POST & /mode & Changes the operating mode. \\
+\midrule[0.2pt]
+POST & /move & Sets a manual movement destination. \\
+\midrule[0.2pt]
+POST & /start & Starts the simulation (demo administrator). \\
+\midrule[0.2pt]
+POST & /pause & Pauses the simulation. \\
+\midrule[0.2pt]
+POST & /reset & Resets the simulation (demo administrator). \\
+\midrule[0.2pt]
+POST & /step & Advances the running simulation. \\
+\midrule[0.2pt]
+POST & /demo/\allowbreak{}advance-to-1130 & Advances to the demo time (11:30) (demo administrator). \\
+\midrule[0.2pt]
+POST & /device/start & Starts or resumes device operation. \\
+\midrule[0.2pt]
+POST & /device/stop & Stops the device. \\
+\midrule[0.2pt]
+POST & /device/dock & Returns the device to the charging dock. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Origin and Implementation}
+
+FastAPI, an open-source Python-based web framework, was used to implement the backend server. FastAPI facilitates REST API development and allows direct integration with Python-based AI and simulation modules.
+
+Uvicorn was used as the ASGI server to run the FastAPI application.
+
+The API endpoints, simulation management, module integration, and operating mode control logic were specifically implemented for this project.
+
+The current server maintains a single instance of Simulator and Predictor, meaning that authenticated users share the same simulation environment. Measurement, prediction, decision, and activity records are stored in SQLite through the data storage module.
+
+Technology sources: Official documentation of FastAPI and Uvicorn.
+
+\subsection{Data Storage Module \cite{ref10}}
+
+\subsubsection{Purpose and Functionality}
+
+The data storage module stores measurement, prediction, decision, and activity records in SQLite by simulation day and provides up to 14 previous days of measurements needed for prediction. The table composition is shown in Table~\ref{tab:db}.
+
+\subsubsection{Source Code and Components}
+
+Source Code Location: backend/database.py, backend/repository.py
+
+\begin{table}[H]
+\caption{Data Storage Components}
+\label{tab:t-db}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+init\_\allowbreak{}db() (database.py) & Function & Creates the database and its five tables. \\
+\midrule[0.2pt]
+RunRecorder (repository.py) & Class & Manages the records of one day's run. \\
+\midrule[0.2pt]
+sync() & Method & Stores measurements and events. \\
+\midrule[0.2pt]
+save\_\allowbreak{}forecast() & Method & Stores prediction results. \\
+\midrule[0.2pt]
+save\_\allowbreak{}decision() & Method & Stores movement decisions. \\
+\midrule[0.2pt]
+previous\_\allowbreak{}days() & Method & Loads previous measurements used for prediction. \\
+\midrule[0.2pt]
+begin\_\allowbreak{}next\_\allowbreak{}day() & Method & Starts the next day's run record. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Origin and Implementation}
+
+SQLite was used to store records in a single file without a separate database server for a system running on one server. The table design and record storage logic were implemented specifically for this project.
+
+Technology source: SQLite official documentation.
+
+\subsection{AI Prediction Module \cite{ref6,ref13}}
+
+\subsubsection{Purpose and Functionality}
+
+The AI prediction module predicts the \pmfine{} concentration of each room 30 minutes in advance using historical air quality measurements and temporal information. The prediction results are used to determine autonomous movement destinations, allowing the air purifier to proactively respond to anticipated pollution events.
+
+\subsubsection{Source Code and Components}
+
+\begin{table}[H]
+\caption{AI Prediction Components}
+\label{tab:t9}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+generate() (generate\_\allowbreak{}data.py) & Function & Generates the complete dataset. \\
+\midrule[0.2pt]
+generate\_\allowbreak{}home() (generate\_\allowbreak{}data.py) & Function & Generates synthetic household data. \\
+\midrule[0.2pt]
+make\_\allowbreak{}model() (train\_\allowbreak{}model.py) & Function & Configures the machine learning model. \\
+\midrule[0.2pt]
+main() (train\_\allowbreak{}model.py) & Function & Trains, validates, and saves the model. \\
+\midrule[0.2pt]
+Predictor (predict.py) & Class & Loads the model and manages predictions. \\
+\midrule[0.2pt]
+predict\_\allowbreak{}from\_\allowbreak{}simulator() (predict.py) & Method & Predicts using simulation measurements. \\
+\midrule[0.2pt]
+uniform20\_\allowbreak{}model.joblib & Model artifact & Stores the trained model. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Data Generation and Training}
+
+Six virtual household environments with different daily activity schedules were configured. Sixty days of simulation data were generated for each household.
+
+Each household consists of a living room, kitchen, and bedroom, and air quality data are recorded at 10-minute intervals. The complete ground-truth dataset contains 155,520 records, while the dataset satisfying the prediction requirements contains a total of 148,752 samples.
+
+\begin{table}[H]
+\caption{Chronological Dataset Split}
+\label{tab:t10}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-24pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.230\tablebodywidth}>{\raggedright\arraybackslash}p{0.310\tablebodywidth}>{\raggedright\arraybackslash}p{0.250\tablebodywidth}>{\raggedright\arraybackslash}p{0.210\tablebodywidth}}
+\toprule
+\textbf{Dataset} & \textbf{Days per household} & \textbf{Samples} & \textbf{Share} \\
+\midrule
+Training & 42 & 104,148 & 70\% \\
+\midrule[0.2pt]
+Validation & 9 & 22,284 & 15\% \\
+\midrule[0.2pt]
+Testing & 9 & 22,320 & 15\% \\
+\midrule[0.2pt]
+Total & 60 & 148,752 & 100\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The datasets were divided chronologically to prevent temporal data leakage. The training target is the ground-truth \pmfine{} concentration of the corresponding room 30 minutes after the reference time.
+
+\subsubsection{Input Features and Model Configuration}
+
+The AI prediction model uses the following eight input features.
+
+\begin{table}[H]
+\caption{Prediction Input Features}
+\label{tab:t11}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.470\tablebodywidth}>{\raggedright\arraybackslash}p{0.530\tablebodywidth}}
+\toprule
+\textbf{Feature} & \textbf{Description} \\
+\midrule
+room\_\allowbreak{}id & Room identifier \\
+\midrule[0.2pt]
+hour & Current hour \\
+\midrule[0.2pt]
+minute & Current minute \\
+\midrule[0.2pt]
+last\_\allowbreak{}measured\_\allowbreak{}pm25 & Most recent measured \pmfine{} \\
+\midrule[0.2pt]
+minutes\_\allowbreak{}since\_\allowbreak{}measurement & Elapsed minutes since the last measurement \\
+\midrule[0.2pt]
+days\_\allowbreak{}observed & Number of previously observed days \\
+\midrule[0.2pt]
+historical\_\allowbreak{}mean & Mean of historical daily peaks \\
+\midrule[0.2pt]
+polluted\_\allowbreak{}day\_\allowbreak{}ratio & Fraction of observed days at or above the pollution threshold \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Historical measurement information is obtained from up to 14 previous days of observation records. Historical summary features are generated using measurements within a 15-minute window before and after the corresponding prediction target time.
+
+Room identifiers are transformed using OneHotEncoder, and the preprocessing procedure and RandomForestRegressor are combined into a single machine learning pipeline.
+
+\begin{table}[H]
+\caption{Random Forest Configuration}
+\label{tab:t12}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.500\tablebodywidth}>{\raggedright\arraybackslash}p{0.500\tablebodywidth}}
+\toprule
+\textbf{Parameter} & \textbf{Value} \\
+\midrule
+Model & RandomForestRegressor \\
+\midrule[0.2pt]
+Number of trees & 120 \\
+\midrule[0.2pt]
+Minimum samples per leaf & 3 \\
+\midrule[0.2pt]
+Random seed & 42 \\
+\midrule[0.2pt]
+Maximum depth & None \\
+\midrule[0.2pt]
+Prediction horizon & 30 min \\
+\midrule[0.2pt]
+Validation metric & MAE \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A model with a maximum depth of eight and a model without a depth restriction were compared. The final model was selected based on the Mean Absolute Error (MAE) of the validation dataset.
+
+\subsubsection{Runtime Prediction}
+
+The trained model is saved as a Joblib file and loaded when the backend server starts.
+
+The server performs predictions at 10-minute boundaries in virtual time. During runtime, predictions are generated using measurement records collected when the air purifier visits each room, and historical features are computed from previous measurements stored in SQLite.
+
+Hidden ground-truth concentrations of unvisited rooms and future pollution schedules are not used as prediction inputs.
+
+When initial observations are insufficient or valid prediction conditions are not satisfied, the module returns the corresponding prediction status instead of numerical prediction results.
+
+\subsubsection{AI Model Training and Prediction Pipeline}
+
+The AI model training and prediction pipeline consists of two major stages: offline model training and runtime prediction.
+
+\emph{(a) Offline Model Training}
+
+Synthetic Data Generation (6 Households \ensuremath{\times} 60 Days) \ensuremath{\rightarrow} Feature Engineering and Target Generation \ensuremath{\rightarrow} Chronological Dataset Splitting \ensuremath{\rightarrow} Random Forest Training and Model Selection \ensuremath{\rightarrow} Trained Model (.joblib)
+
+\emph{(b) Runtime Prediction}
+
+Runtime Air Quality Observations \ensuremath{\rightarrow} Feature Extraction \ensuremath{\rightarrow} Predictor \ensuremath{\rightarrow} 30-minute \pmfine{} Forecast \ensuremath{\rightarrow} Autonomous Controller
+
+\subsubsection{Origin and Implementation}
+
+The RandomForestRegressor provided by Scikit-learn was utilized for air quality prediction. Random Forest is an ensemble learning algorithm that combines multiple decision trees and can learn nonlinear relationships between various input features.
+
+Random Forest was selected because it is suitable for the structured air quality data used in this project and can perform training and prediction with relatively limited computational resources.
+
+The existing Random Forest algorithm and preprocessing libraries were utilized, while synthetic data generation, feature engineering, the model training pipeline, and runtime prediction logic were specifically implemented for this project. Technology sources: Official Scikit-learn documentation and L. Breiman's Random Forests (2001).
+
+\subsection{Autonomous Controller Module}
+
+\subsubsection{Purpose and Functionality}
+
+The autonomous controller module determines the destination of the air purifier by considering predicted \pmfine{} concentrations and travel costs.
+
+After collecting initial observations from each room through an initial patrol, the controller utilizes prediction results generated at 10-minute boundaries in virtual time.
+
+When valid prediction results are available and the air purifier is not moving, rooms with predicted \pmfine{} concentrations of 20 \pmunit{} or higher are considered potential movement destinations.
+
+\subsubsection{Source Code and Components}
+
+\begin{table}[H]
+\caption{Autonomous Controller Components}
+\label{tab:t13}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+choose\_\allowbreak{}destination() (controller.py) & Function & Selects destinations and determines movement actions. \\
+\midrule[0.2pt]
+decide\_\allowbreak{}and\_\allowbreak{}move() (controller.py) & Function & Selects destinations and establishes movement paths. \\
+\midrule[0.2pt]
+auto\_\allowbreak{}decision() (main.py) & Function & Manages autonomous operation and movement timing. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Destination Selection Algorithm}
+
+The priority score of each room is calculated using the following equation:
+
+\begin{equation}
+\operatorname{Score}_i=\widehat{C}_i-\lambda T_i
+\end{equation}
+
+\begin{table}[H]
+\caption{Destination Score Variables}
+\label{tab:t14}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.250\tablebodywidth}>{\raggedright\arraybackslash}p{0.750\tablebodywidth}}
+\toprule
+\textbf{Variable} & \textbf{Description} \\
+\midrule
+$\widehat{C}_i$ & Predicted \pmfine{} concentration of room i \\
+\midrule[0.2pt]
+$T_i$ & Estimated travel time to room i in minutes \\
+\midrule[0.2pt]
+$\lambda$ & Travel cost weight \\
+\midrule[0.2pt]
+$\operatorname{Score}_i$ & Movement priority score of room i \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The travel cost weight currently used by the backend server is set to 1.
+
+The controller compares the scores of reachable rooms. When two rooms have the same score, the room with the shorter travel time is prioritized.
+
+Based on the calculated scores and the operating status of the air purifier, the controller determines whether to move to another room (Move), remain in the current room (Stay), or wait (Wait).
+
+To prevent frequent destination changes, additional autonomous movement is restricted for 10 virtual minutes after arrival. While waiting and not purifying, the controller revisits the room measured longest ago, using a threshold of 120 minutes on days 1--7 and 180 minutes from day 8.
+
+\subsubsection{Autonomous Decision-Making Flow}
+
+The autonomous decision-making process follows the 10-minute prediction and destination decision algorithm in Section IV (Fig.~\ref{fig:alg-decision}).
+
+\subsubsection{Origin and Implementation}
+
+The autonomous control algorithm is a rule-based decision-making algorithm specifically designed and implemented for this project.
+
+Unlike a simple approach that moves the air purifier to the room with the highest pollution concentration, the proposed algorithm considers both predicted future concentrations and travel costs to reduce unnecessary movement.
+
+By separating AI prediction and movement decision-making into independent modules, movement policies and travel cost weights can be adjusted without modifying the prediction model. Technology source: Custom design and implementation.
+
+\subsection{Simulation Engine Module}
+
+\subsubsection{Purpose and Functionality}
+
+The simulation engine module reproduces the operation of an autonomous mobile air purifier in a virtual household environment without requiring physical hardware.
+
+It manages virtual time, the current location of the air purifier, movement paths, air quality measurements, purification states, and operation history.
+
+The air purifier measures air quality at its initial location and upon arrival at a destination. If the air purifier remains in the same room without obtaining a new measurement, it performs another measurement after 10 virtual minutes.
+
+Purification begins when the measured \pmfine{} concentration reaches or exceeds 20 \pmunit{} and stops when the concentration decreases to 15 \pmunit{} or below. Between these two thresholds, the existing purification state is maintained. Purification is not performed while the air purifier is moving.
+
+\subsubsection{Source Code and Components}
+
+Source Code Location: simulation/simulator.py
+
+\begin{table}[H]
+\caption{Simulation Engine Components}
+\label{tab:t15}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+Simulator & Class & Manages the overall simulation state. \\
+\midrule[0.2pt]
+move\_\allowbreak{}to() & Method & Sets the destination and movement path. \\
+\midrule[0.2pt]
+step() & Method & Advances virtual time and movement. \\
+\midrule[0.2pt]
+next\_\allowbreak{}day() & Method & Transitions to the next virtual day. \\
+\midrule[0.2pt]
+start\_\allowbreak{}operation() & Method & Starts or resumes device operation. \\
+\midrule[0.2pt]
+stop\_\allowbreak{}operation() & Method & Stops movement, measurement, and purification. \\
+\midrule[0.2pt]
+return\_\allowbreak{}to\_\allowbreak{}dock() & Method & Sets a return route to the charging dock. \\
+\midrule[0.2pt]
+set\_\allowbreak{}blocked() & Method & Blocks or reopens cells and replans the route. \\
+\midrule[0.2pt]
+reset() & Method & Resets the simulation and observation history. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Simulation State Management}
+
+The operation of the air purifier is represented by the activity and device states in the following table. No measurement or purification is performed in the stopped, returning, or docked states.
+
+\begin{table}[H]
+\caption{Simulation States}
+\label{tab:t16}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.260\tablebodywidth}>{\raggedright\arraybackslash}p{0.740\tablebodywidth}}
+\toprule
+\textbf{State} & \textbf{Description} \\
+\midrule
+Idle & Remains stationary without movement or purification. \\
+\midrule[0.2pt]
+Moving & Travels along the designated path. \\
+\midrule[0.2pt]
+Measuring & Measures air quality in the current room. \\
+\midrule[0.2pt]
+Purifying & Purifies air based on the measured concentration. \\
+\midrule[0.2pt]
+Stopped & Halts movement, measurement, and purification on a stop command. \\
+\midrule[0.2pt]
+Returning & Travels to the charging dock. \\
+\midrule[0.2pt]
+Docked & Waits at the charging dock for a start command. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Movement is simulated in 10-second virtual time increments, while the air quality environment is updated every virtual minute.
+
+Upon arrival at a destination, the air purifier measures the air quality and determines whether purification is required based on the measured concentration. Measurements are performed immediately, and the measuring status displayed in the mobile application indicates that a measurement has recently been performed.
+
+When a simulation day ends, the system transitions to the next virtual day. Historical measurement records are retained, the daily environment and operating states are initialized, and the air purifier starts again from the charging dock.
+
+\subsubsection{Simulation State Transitions}
+
+The main operational state transitions are described below.
+
+\begin{table}[H]
+\caption{Simulation State Transitions}
+\label{tab:t17}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.240\tablebodywidth}>{\raggedright\arraybackslash}p{0.520\tablebodywidth}>{\raggedright\arraybackslash}p{0.240\tablebodywidth}}
+\toprule
+\textbf{Current state} & \textbf{Transition condition} & \textbf{Next state} \\
+\midrule
+Idle & A movement destination is selected & Moving \\
+\midrule[0.2pt]
+Moving & Arrival at destination & Measuring \\
+\midrule[0.2pt]
+Measuring & \pmfine{} at least 20 \pmunit{} & Purifying \\
+\midrule[0.2pt]
+Measuring & \pmfine{} below the start threshold and purification inactive & Idle \\
+\midrule[0.2pt]
+Purifying & \pmfine{} at most 15 \pmunit{} & Idle \\
+\midrule[0.2pt]
+Purifying & New movement initiated & Moving \\
+\midrule[0.2pt]
+Running & Stop command & Stopped \\
+\midrule[0.2pt]
+Stopped & Start command & Running (measuring) \\
+\midrule[0.2pt]
+Running, Stopped & Return command & Returning \\
+\midrule[0.2pt]
+Returning & Arrival at the dock & Docked \\
+\midrule[0.2pt]
+Docked & Start command & Running (measuring) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Origin and Implementation}
+
+The simulation engine was specifically designed and implemented for this project using Python.
+
+A discrete-time simulation approach was adopted to reproduce the movement, air quality measurement, and purification processes of the air purifier without requiring physical sensors or hardware.
+
+This approach allows experiments to be repeated under identical environmental conditions and provides a controlled virtual environment for demonstrating and evaluating the proposed autonomous operation policy.
+
+Technology source: Python-based custom design and implementation.
+
+\subsection{Air Environment Module}
+
+\subsubsection{Purpose and Functionality}
+
+The air environment module reproduces changes in air quality within the virtual household environment. It considers pollution generated by daily activities such as cooking, cleaning, and bedding arrangement, as well as natural pollution decay and the purification effects of the air purifier.
+
+The ground-truth \pmfine{} concentration of each room is updated every virtual minute.
+
+The air purifier can only measure the concentration of the room in which it is currently located. Ground-truth concentrations of unvisited rooms are not directly provided to the AI prediction model during runtime.
+
+\subsubsection{Source Code and Components}
+
+Source Code Location: simulation/environment.py
+
+\begin{table}[H]
+\caption{Air Environment Components}
+\label{tab:t18}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+PollutionEvent & Class & Defines activity-related pollution events. \\
+\midrule[0.2pt]
+AirEnvironment & Class & Manages room air quality. \\
+\midrule[0.2pt]
+advance() & Method & Applies pollution emissions, natural decay, and purification. \\
+\midrule[0.2pt]
+sample\_\allowbreak{}current\_\allowbreak{}room() & Method & Measures air quality in the current room. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Air Quality Update Model}
+
+The initial \pmfine{} concentration of each room is set to 10 \pmunit{}. Air quality is updated in the following order: pollution emission, natural decay, and purification.
+
+\begin{table}[H]
+\caption{Simulated Activity Emissions}
+\label{tab:t19}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.333\tablebodywidth}>{\raggedright\arraybackslash}p{0.333\tablebodywidth}>{\raggedright\arraybackslash}p{0.333\tablebodywidth}}
+\toprule
+\textbf{Activity} & \textbf{Room} & \textbf{Increase per minute} \\
+\midrule
+Cooking & Kitchen & +3 \pmunit{} \\
+\midrule[0.2pt]
+Cleaning & Living room & +2 \pmunit{} \\
+\midrule[0.2pt]
+Bedding arrangement & Bedroom & +2 \pmunit{} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\emph{(a) Pollution Emission}
+
+The pollution generated by daily activities is added to the previous \pmfine{} concentration.
+
+\begin{equation}
+U=C+E
+\end{equation}
+
+\emph{(b) Natural Decay}
+
+The portion of the \pmfine{} concentration exceeding 10 \pmunit{} naturally decreases by 1\% per minute.
+
+\begin{equation}
+N=U-0.01\max(U-10,0)
+\end{equation}
+
+\emph{(c) Purification Effect}
+
+When purification is performed, the \pmfine{} concentration decreases according to the actual purification duration.
+
+\begin{equation}
+C_{\mathrm{next}}=\begin{cases}\max\{5, N\cdot 0.95^{s/60}\},&s>0,\\ N,&s=0.\end{cases}
+\end{equation}
+
+\begin{table}[H]
+\caption{Air Quality Update Variables}
+\label{tab:t20}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.350\tablebodywidth}>{\raggedright\arraybackslash}p{0.650\tablebodywidth}}
+\toprule
+\textbf{Variable} & \textbf{Description} \\
+\midrule
+C & Previous \pmfine{} concentration \\
+\midrule[0.2pt]
+E & Pollution increase during one minute \\
+\midrule[0.2pt]
+U & Concentration after emission \\
+\midrule[0.2pt]
+N & Concentration after natural decay \\
+\midrule[0.2pt]
+s & Seconds of purification during the minute \\
+\midrule[0.2pt]
+Updated concentration & Concentration after all updates \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The purification effect is adjusted according to the actual purification duration. When purification is applied, the minimum concentration is set to 5 \pmunit{}.
+
+\subsubsection{Air Quality Update Process}
+
+The air quality update process follows the sequence below.
+
+Previous \pmfine{} Concentration \ensuremath{\rightarrow} Pollution Emission \ensuremath{\rightarrow} Natural Decay \ensuremath{\rightarrow} Purification Effect \ensuremath{\rightarrow} Updated \pmfine{} Concentration This process is repeated every virtual minute for each room.
+
+\subsubsection{Origin and Implementation}
+
+The air environment model was specifically designed and implemented for this project using Python.
+
+It was designed to reproduce various indoor pollution scenarios without requiring physical air quality sensors. The module is also utilized for generating AI training data and evaluating autonomous purification policies.
+
+The pollution emission rates, natural decay rate, and purification rate are parameters defined to reproduce air quality changes in a virtual environment.
+
+Technology source: Custom design and implementation.
+
+\subsection{Pathfinding Module \cite{ref12}}
+
+\subsubsection{Purpose and Functionality}
+
+The pathfinding module calculates a movement path from the current location of the air purifier to its destination while avoiding obstacles.
+
+The household environment is represented as a two-dimensional grid. The D* Lite algorithm searches backward from the destination and keeps the result; when cells are blocked or reopened, or the air purifier moves, it recomputes only the affected part.
+
+The calculated path is returned as an ordered sequence of coordinates, and the simulation engine moves the air purifier along this path. If no valid path exists, an exception is raised.
+
+\subsubsection{Source Code and Components}
+
+Source Code Location: simulation/pathfinding.py
+
+\begin{table}[H]
+\caption{Pathfinding Components}
+\label{tab:t21}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+DStarLite & Class & Manages the D* Lite search state. \\
+\midrule[0.2pt]
+path() & Method & Returns the path from the current start to the destination. \\
+\midrule[0.2pt]
+move\_\allowbreak{}start() & Method & Updates the start after movement. \\
+\midrule[0.2pt]
+update\_\allowbreak{}cells() & Method & Applies blocked and reopened cells. \\
+\midrule[0.2pt]
+find\_\allowbreak{}path() & Function & Computes a one-time path. \\
+\midrule[0.2pt]
+NoPathError & Exception class & Handles unreachable destinations. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Pathfinding Algorithm}
+
+Each cell s is processed according to the following priority key.
+
+\begin{equation}
+\begin{aligned}
+k(s)=[&\min(g(s),\mathrm{rhs}(s))+h(s_{\mathrm{start}},s)+k_m,\\
+      &\min(g(s),\mathrm{rhs}(s))]
+\end{aligned}
+\end{equation}
+
+\begin{table}[H]
+\caption{Pathfinding Variables}
+\label{tab:t22}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-12pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.300\tablebodywidth}>{\raggedright\arraybackslash}p{0.700\tablebodywidth}}
+\toprule
+\textbf{Variable} & \textbf{Description} \\
+\midrule
+g(s) & Current estimated cost from cell s to the destination \\
+\midrule[0.2pt]
+rhs(s) & One-step lookahead cost estimate based on neighboring cells \\
+\midrule[0.2pt]
+h(s\_\allowbreak{}start, s) & Manhattan distance from the start to cell s \\
+\midrule[0.2pt]
+k\_\allowbreak{}m & Correction for movement of the start \\
+\midrule[0.2pt]
+k(s) & Processing priority of cell s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A cell is consistent when g(s) equals rhs(s), and only inconsistent cells are recomputed from the priority queue. The Manhattan distance is used as the heuristic function.
+
+\begin{equation}
+h(n)=|x_n-x_g|+|y_n-y_g|
+\end{equation}
+
+Here, $(x_n, y_n)$ represents the coordinates of the current node, while $(x_g, y_g)$ represents the coordinates of the destination.
+
+All walkable adjacent grid cells have equal movement costs, while walls, obstacles, and blocked cells are excluded from the search.
+
+\subsubsection{Origin and Implementation}
+
+The pathfinding module was implemented based on the D* Lite algorithm and adapted to the grid-based household environment of this project.
+
+D* Lite was selected because, when obstacles change or the air purifier moves, it repairs only the changed part instead of recomputing the route from scratch.
+
+The pathfinding module uses walkable areas and adjacent coordinate information provided by the house map module to calculate movement paths, and the same planner is used for travel-time estimation.
+
+Technology source: S. Koenig and M. Likhachev, ``D* Lite'' \cite{ref12}.
+
+\subsection{House Map Module}
+
+\subsubsection{Purpose and Functionality}
+
+The house map module manages the spatial structure and coordinate information of the virtual household environment.
+
+The virtual household consists of a living room, kitchen, and bedroom and is represented as a 15 \ensuremath{\times} 11 two-dimensional grid. The map defines walkable areas, obstacles, room boundaries, the initial position, destination coordinates, and the charging dock location.
+
+This information is utilized for pathfinding, room identification, air purifier movement, and map visualization in the mobile application.
+
+\subsubsection{Source Code and Components}
+
+\begin{table}[H]
+\caption{House Map Components}
+\label{tab:t23}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.370\tablebodywidth}>{\raggedright\arraybackslash}p{0.200\tablebodywidth}>{\raggedright\arraybackslash}p{0.430\tablebodywidth}}
+\toprule
+\textbf{Component} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+house\_\allowbreak{}map.json & Data file & Defines the grid, room boundaries, destinations, and the charging dock. \\
+\midrule[0.2pt]
+HouseMap (house\_\allowbreak{}map.py) & Class & Loads and manages the virtual household map. \\
+\midrule[0.2pt]
+Room (house\_\allowbreak{}map.py) & Class & Manages room boundaries and destinations. \\
+\midrule[0.2pt]
+contains() & Method & Checks whether a coordinate is inside a room. \\
+\midrule[0.2pt]
+is\_\allowbreak{}walkable() & Method & Checks whether a coordinate is walkable. \\
+\midrule[0.2pt]
+neighbors() & Method & Retrieves adjacent walkable coordinates. \\
+\midrule[0.2pt]
+room\_\allowbreak{}at() & Method & Identifies the room at a coordinate. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsubsection{Origin and Implementation}
+
+The virtual household map was specifically designed for this project, and spatial information is stored in JSON format.
+
+Separating map data from simulation logic improves maintainability and allows the household structure to be modified without requiring significant changes to the pathfinding or simulation code.
+
+The backend server provides the same map data to the mobile application to ensure consistency between the simulation coordinates and the positions displayed in the application.
+
+Technology source: JSON-based custom design and implementation.
+
+\subsection{Cloud Infrastructure and Deployment \cite{ref14,ref17,ref18,ref19,ref20}}
+
+\subsubsection{Purpose and Functionality}
+
+The cloud infrastructure and deployment components provide a remotely accessible server environment for the autonomous mobile air purification system.
+
+The backend server, AI prediction model, autonomous controller, and simulation engine run on an Amazon EC2 instance. This allows the mobile application to communicate with the backend server even when they are not connected to the same local network.
+
+Nginx operates as a reverse proxy and forwards external HTTPS requests to the FastAPI application running through Uvicorn on local port 8000.
+
+DuckDNS provides a domain name associated with the server's IP address, while Certbot is used to obtain and configure TLS certificates. The backend server process is managed through systemd.
+
+\subsubsection{Infrastructure Components}
+
+\begin{table}[H]
+\caption{Cloud Infrastructure Components}
+\label{tab:t24}
+\centering\footnotesize
+\setlength{\tabcolsep}{3pt}
+\setlength{\tablebodywidth}{\dimexpr\columnwidth-18pt\relax}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.250\tablebodywidth}>{\raggedright\arraybackslash}p{0.300\tablebodywidth}>{\raggedright\arraybackslash}p{0.450\tablebodywidth}}
+\toprule
+\textbf{Technology} & \textbf{Type} & \textbf{Functionality} \\
+\midrule
+Amazon EC2 & Cloud service & Hosts the backend server. \\
+\midrule[0.2pt]
+Nginx & Reverse proxy & Forwards HTTPS requests to the internal server. \\
+\midrule[0.2pt]
+Uvicorn & ASGI server & Runs the FastAPI application. \\
+\midrule[0.2pt]
+systemd & Service manager & Manages process startup and execution. \\
+\midrule[0.2pt]
+DuckDNS & DNS service & Provides domain name resolution. \\
+\midrule[0.2pt]
+Certbot & Certificate management & Obtains and configures TLS certificates. \\
+\midrule[0.2pt]
+HTTPS/TLS & Protocol & Encrypts network communication. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+These infrastructure components are configured at the server environment and external service levels rather than being implemented as separate application source code modules or classes.
+
+\subsubsection{Cloud Communication Architecture}
+
+The mobile application resolves the server's IP address through the DuckDNS domain name and sends HTTPS requests to the backend server.
+
+Nginx processes incoming HTTPS requests on port 443 and forwards them through local HTTP communication to the FastAPI application running on port 8000.
+
+FastAPI verifies the JWT access token included in each request and performs system monitoring or control operations for authenticated requests.
+
+The overall cloud communication process is described below.
+
+\emph{(a) Domain Name Resolution}
+
+Mobile Application \ensuremath{\rightarrow} DNS Resolution through DuckDNS \ensuremath{\rightarrow} EC2 Server IP Address
+
+\emph{(b) External Network Communication}
+
+Mobile Application \ensuremath{\rightarrow} HTTPS Request (Port 443) with JWT \ensuremath{\rightarrow} Nginx Reverse Proxy
+
+\emph{(c) Internal Server Communication}
+
+Nginx \ensuremath{\rightarrow} Local HTTP (Port 8000) \ensuremath{\rightarrow} Uvicorn / FastAPI \ensuremath{\rightarrow} AI Prediction Module, Autonomous Controller, and Simulation Engine
+
+\emph{(d) Server Management and Security}
+
+systemd manages the backend server process and automatic startup, while Certbot provides TLS certificate management for secure HTTPS communication.
+
+\subsubsection{Origin and Implementation}
+
+Amazon EC2, provided by Amazon Web Services, was utilized to establish a computing environment capable of remotely executing the Python-based backend system.
+
+Nginx and Uvicorn were used to handle external network communication and application execution, respectively.
+
+systemd was adopted to manage the backend server process as a system service. DuckDNS and Certbot were utilized to establish domain-based HTTPS communication without requiring the purchase of a separate commercial domain name.
+
+Existing cloud services and open-source software were utilized, while server deployment, infrastructure configuration, and integration between these technologies were specifically performed for this project.
+
+Technology sources: Official documentation of Amazon EC2, Nginx, Uvicorn, systemd, DuckDNS, and Certbot.
+
+\section{Use Cases}
+
+\subsection{Sign In and Open the Dashboards}
+
+\begin{figure}[H]
+\centering
+\reportfigure{airy-sign-in}
+\caption{Airy sign-in screen.}
+\label{fig:airy-sign-in}
+\end{figure}
+
+After opening Airy, the user enters their demo account credentials and selects Sign In. The My Airy screen displays the virtual apartment, the purifier's position, the device state, and the Start, Stop, and Return buttons. If sign-in fails, the app displays an error on the same screen. Sign Out returns the user to the login screen (Sections II-A and IV-B).
+
+\subsection{Start, Stop, and Return the Device to the Dock}
+
+\begin{figure}[H]
+\centering
+\reportfigure{device-controls}
+\caption{Device control screens in the stopped (left) and docked (right) states.}
+\label{fig:device-controls}
+\end{figure}
+
+On My Airy, the user selects Stop to halt the purifier in place. Movement, measurement, and purification stop and the state is shown as Stopped, while time and indoor pollution keep changing. Selecting Start immediately measures at the stopped position and continues any remaining route. Selecting Return turns purification off and moves the purifier to the charging dock in a corner of the living room, where the state is shown as Docked. While docked, the purifier makes no automatic movement, and selecting Start resumes operation (Sections II-B and IV-B).
+
+\subsection{Observe an AI Forecast and Automatic Movement}
+
+\begin{figure}[H]
+\centering
+\reportfigure{automatic-movement}
+\caption{Floor plan during automatic movement (left) and room-level \pmfine{} forecasts with the selected destination (right).}
+\label{fig:automatic-movement}
+\end{figure}
+
+In Auto mode, the purifier first measures each room. The user then checks the latest \pmfine{} reading, the time since it was taken, and the 30-minute forecast in Room Air Quality. If the controller selects another room, the app shows the destination and decision reason, and the user can follow the purifier on the floor plan. The controller considers reachable rooms with forecasts of at least 20 \pmunit{} and accounts for travel time. When it has no destination and is idle, it may visit a room with an old reading. After arrival, the purifier takes a fresh measurement. It starts purification at a measured \pmfine{} of 20 \pmunit{} or higher and stops when a new reading is 15 \pmunit{} or lower, or when it leaves the room (Sections II-C through II-E and IV-C through IV-E).
+
+\subsection{Send the Purifier to a Room in Manual Mode}
+
+\begin{figure}[H]
+\centering
+\reportfigure{manual-movement}
+\caption{Kitchen selected as the destination in Manual mode.}
+\label{fig:manual-movement}
+\end{figure}
+
+The user can select Manual in Operation Mode to send the purifier to a specific room. If it is already moving, the user waits for the active route to finish and the room buttons to become available. Selecting Kitchen, for example, sends the purifier to the kitchen and updates the measurement when it arrives. Selecting Auto returns destination selection to the controller (Sections II-B and IV-B).
+
+\subsection{Review Activity in History}
+
+\begin{figure}[H]
+\centering
+\reportfigure{airy-history}
+\caption{Recent return-to-dock, stop, and purification events in My History.}
+\label{fig:airy-history}
+\end{figure}
+
+After the purifier moves and measures the air, the user opens History to review its activity. My History lists recent movement, measurement, purification, and return-to-dock and arrival events, newest first, with the virtual time and room where applicable. The user can return to Home to view the current state (Sections II-F and IV-F).
+
+\section{Discussion}
+
+The biggest challenge of this project was the absence of real household air-quality data and mobile air-purifier hardware. To address this, we built a simulator in which room-level pollution changes with daily activities and used the same simulator for both training data generation and runtime operation, so that the training and operating environments matched. In addition, because the purifier can measure only the room it is in, we strictly separated observations from actual values so that the actual concentrations of unvisited rooms would not leak into the model inputs, and verified this separation with tests.
+
+We changed the design several times during development. We first used A* for pathfinding, but it had to recompute routes from scratch whenever a door closed or an obstacle appeared, so we replaced it with D* Lite and verified its correctness against BFS shortest paths for every pair of cells. Run records were initially kept only in server memory, but they disappeared when the server restarted and history-based features could not be computed, so we changed the system to store them by day in SQLite. We also lowered the purification candidate threshold from 35 \pmunit{} to 20 \pmunit{} so that the purifier responds earlier, before pollution grows.
+
+In terms of collaboration, we divided the work into simulation, mobile app and cloud, and data and AI, and integrated the parts in the backend. Agreeing on the data formats between modules early was important for reducing problems during integration.
+
+In the future, the system should be validated with real sensors and hardware, and users should be able to register their own home layouts. We also plan to improve the balance between reducing movement and managing all rooms evenly.
+
+\begin{thebibliography}{00}
+\bibitem{ref21} SK Intellix, ``NAMUHX Official Website.'' [Online]. Available: \url{https://www.namuhx.com/}
+
+\bibitem{ref1} LG Electronics, ``LG PuriCare AI Objet Collection 360\textdegree{} Air Purifier M7,'' model AS356NSMAM, official product information. [Online]. Available: \url{https://www.lge.co.kr/product/air-purifier/as356nsmam}
+
+\bibitem{ref2} LG Electronics, ``LG PuriCare AI+ Air Purifier with AI Air-Quality Sensing,'' LG Electronics Newsroom, Jan. 22, 2025. [Online]. Available: \url{https://www.lge.co.kr/story/newsroom/229218}
+
+\bibitem{ref3} LG Electronics, ``LG Electronics Launches AI Air Purifier M7 with an Advanced Filter,'' LG Electronics Newsroom, Jan. 30, 2026 (Korean). [Online]. Available: \url{https://www.lge.co.kr/story/newsroom/235386}
+
+\bibitem{ref4} ECOVACS ROBOTICS, ``How do I use linked purification?'', ECOVACS Global Support, updated Aug. 30, 2022. [Online]. Available: \url{https://help.ecovacs.com/global/support/faq-detail?id=465}
+
+\bibitem{ref5} Python Software Foundation, Python Documentation. [Online]. Available: \url{https://docs.python.org/3/}
+
+\bibitem{ref7} Meta, React Native Documentation. [Online]. Available: \url{https://reactnative.dev/}
+
+\bibitem{ref8} Expo, Expo Documentation. [Online]. Available: \url{https://docs.expo.dev/}
+
+\bibitem{ref9} FastAPI, FastAPI Documentation. [Online]. Available: \url{https://fastapi.tiangolo.com/}
+
+\bibitem{ref6} scikit-learn Developers, scikit-learn Documentation. [Online]. Available: \url{https://scikit-learn.org/}
+
+\bibitem{ref13} L. Breiman, ``Random Forests,'' Machine Learning, 2001.
+
+\bibitem{ref12} S. Koenig and M. Likhachev, ``D* Lite,'' in \textit{Proc. 18th National Conference on Artificial Intelligence (AAAI)}, 2002, pp. 476--483.
+
+\bibitem{ref10} SQLite, SQLite Documentation. [Online]. Available: \url{https://www.sqlite.org/docs.html}
+
+\bibitem{ref14} Amazon EC2 Documentation [Online]. Available: \url{https://docs.aws.amazon.com/ec2/}
+
+\bibitem{ref15} Amazon Cognito Documentation. [Online]. Available: \url{https://docs.aws.amazon.com/cognito/}
+
+\bibitem{ref16} Amazon Amplify Documentation. [Online]. Available: \url{https://docs.amplify.aws/}
+
+\bibitem{ref17} Nginx Documentation. [Online]. Available: \url{https://nginx.org/en/docs/}
+
+\bibitem{ref19} DuckDNS Documentation. [Online]. Available: \url{https://www.duckdns.org/}
+
+\bibitem{ref20} Certbot Documentation. [Online]. Available: \url{https://certbot.eff.org/}
+
+\bibitem{ref18} Uvicorn Documentation. [Online]. Available: \url{https://www.uvicorn.org/}
+
+\end{thebibliography}
+
+\end{document}
