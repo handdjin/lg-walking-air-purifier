@@ -1,114 +1,21 @@
-# lg-walking-air-purifier
+# LG Airy — Proactive Mobile Air Purifier
 
-# Proactive AI Mobile Air Purifier
+LG Airy is a software prototype for an autonomous mobile air purifier. In a simulated three-room home, it forecasts fine particulate matter (PM2.5) 30 minutes ahead, chooses a destination in Auto Mode, and navigates there using D\* Lite. It measures air quality on arrival and uses the measured concentration to decide whether to purify.
 
-### AI-Based Proactive Autonomous Air Purification System
+This project was developed for the Software Engineering course in the Department of Information Systems at Hanyang University, in collaboration with LG Electronics.
 
-## 1. Project Overview
+## How it works
 
-This project aims to develop a software-based simulation of an autonomous mobile air purifier that predicts future indoor air pollution and proactively moves to areas requiring air purification.
+1. **Simulate and measure.** The simulator models household activities, natural decay, and purification in the living room, kitchen, and bedroom. An initial patrol collects a reading for each room. The purifier measures on arrival and remeasures periodically while it stays in a room.
+2. **Forecast.** A scikit-learn Random Forest predicts each room’s PM2.5 30 minutes ahead. Its inputs include the target room, clock time, latest reading, measurement age, and summaries of up to 14 previous days of observations. The backend checks for forecasts at 10-minute virtual-time boundaries.
+3. **Select and navigate.** In Auto Mode, the controller weighs forecast PM2.5 against travel time and can revisit a room with an old reading. D\* Lite computes a route on the home grid and supports incremental replanning. In Manual Mode, the user selects a destination.
+4. **Display and record.** The React Native / Expo app signs users in through Amazon Cognito and polls FastAPI for the floor plan, measurements, forecasts, device state, and recent activity. SQLite stores run, measurement, forecast, decision, and activity records.
 
-The system combines a virtual home, D* Lite pathfinding, a Random Forest model, a FastAPI backend, and the LG Airy mobile app. The purifier uses forecasts to select destinations in Auto Mode and uses measured PM2.5 to determine whether to purify the air.
+The app also supports starting and stopping the purifier and returning it to the dock. Device controls are separate from simulation-clock controls. A stopped or docked purifier stays in place while the simulation clock and pollution continue to advance.
 
-This project was developed as part of the Software Engineering course in the Department of Information Systems at Hanyang University, in collaboration with LG Electronics.
+## Run the mobile app
 
-
-## 2. Key Technologies
-
-| Category | Technologies |
-|---|---|
-| Mobile Application | React Native, Expo, TypeScript |
-| Backend | Python, FastAPI, Uvicorn |
-| Machine Learning | scikit-learn (Random Forest) |
-| Data Processing | Pandas, NumPy |
-| Pathfinding | D* Lite Algorithm |
-| Database | SQLite |
-| Real-Time Communication | HTTP Polling (WebSocket planned) |
-| UI/UX Design | Figma |
-| Development Tools | VS Code, ChatGPT(Codex) |
-| Version Control | Git, GitHub |
-| Authentication | Amazon Cognito, AWS Amplify |
-| Cloud Infrastructure | AWS EC2 |
-
-## 3. Project Structure
-
-The following tree shows the main directories and source files.
-
-```text
-lg-walking-air-purifier/
-├── ai/
-│   ├── generate_data.py          # Synthetic training data
-│   ├── train_model.py            # Random Forest training
-│   ├── predict.py                # PM2.5 forecasting
-│   └── policy_evaluation_report.md
-├── backend/
-│   └── main.py                   # FastAPI endpoints and simulation loop
-├── simulation/
-│   ├── house_map.json             # Virtual home layout
-│   ├── pathfinding.py            # D* Lite navigation
-│   ├── simulator.py              # Movement, measurement, and purification
-│   └── controller.py             # AI destination selection
-├── mobile/
-│   └── src/
-│       ├── app/
-│       │   ├── login.tsx          # Cognito sign-in
-│       │   └── (main)/
-│       │       ├── index.tsx      # Home and simulation controls
-│       │       └── explore.tsx    # Activity history
-│       ├── components/airy/
-│       │   ├── ui.tsx             # Shared UI components
-│       │   └── floor-plan.tsx     # Map and live purifier position
-│       └── lib/simulation.ts      # Shared API client
-├── docs/                         # Course reports
-└── README.md
-```
-
-## 4. Development Workflow
-
-This repository is used for source code management, version control, and team collaboration.
-
-- All team members currently collaborate on the shared `main` branch.
-- Each team member is responsible for developing and maintaining their assigned components.
-- Changes are recorded through Git commits with descriptive commit messages.
-- Team members synchronize their local repositories using `git pull --rebase origin main` before pushing changes.
-- Completed changes are uploaded using `git push origin main`.
-- Merge conflicts are resolved carefully to avoid overwriting other team members' work.
-- Project reports and documentation are maintained in the `docs/` directory.
-
-
-## 5. Project Status
-
-**Current Stage: Integrated Prototype and Validation**
-
-The mobile app, FastAPI backend, forecasting model, and simulation are integrated. The prototype supports initial patrol, room-level measurements, 30-minute PM2.5 forecasts, AI-based destination selection, manual movement, measurement-based purification, and activity history.
-
-The LG Airy mobile interface now includes Figma-based Sign In, Home, and History screens. Home uses live server data and shows distinct states for Auto Mode, Manual Mode, loading, and connection failure. A paired evaluation of the AI policy and fixed patrol is available in ai/.
-
-Remaining validation includes testing Cognito sign-in and simulation controls together on a physical device, as well as checking connection recovery during a demo.
-
-## 6. Team Members
-
-| Member | Area | Responsibilities |
-| --- | --- | --- |
-| Haewon Kwon | Simulation | Environment modeling, pathfinding, movement, purification |
-| Dongjin Son | Mobile App | App development, UI/UX design, visualization, device control |
-| Yena Jo | Data & AI | Data generation, AI training, air quality prediction |
-
-## 7. Documentation
-
-Project reports, requirements, specifications, and related documentation will be maintained in the `docs/` directory.
-
-Document revisions and development progress will be tracked through Git commit history.
-
-## 8. How to Run
-
-### 8.1 Hosted Backend
-
-The FastAPI backend runs on Amazon EC2. The app connects to the hosted demo by default. To use a different deployment, set `EXPO_PUBLIC_SERVER_URL` in `mobile/.env.local`. If that deployment requires an API key header, set `EXPO_PUBLIC_API_KEY` there as well.
-
-### 8.2 Mobile Application
-
-From the repository root, run the following commands.
+From the repository root, with Node.js and npm installed:
 
 ```bash
 cd mobile
@@ -116,93 +23,94 @@ npm ci
 npx expo start
 ```
 
-Scan the QR code to open the project in Expo Go, then sign in with a provisioned Cognito account. The phone needs internet access to reach the EC2 backend.
+Open the project using an Expo client compatible with the SDK in [`mobile/package.json`](mobile/package.json), or press `w` in the Expo terminal to open the web version. Sign in with a project Cognito account. The app defaults to the configured hosted demo backend. To point it to another deployment, add the following to `mobile/.env.local` and restart Expo:
 
-### 8.3 API Endpoints
+```dotenv
+EXPO_PUBLIC_SERVER_URL=http://YOUR_COMPUTER_LAN_IP:8000
+```
 
-| Method | Endpoint | Description |
+Use `http://127.0.0.1:8000` when the web browser and backend run on the same computer. For a phone, use the computer’s LAN IP and connect both devices to the same network. Use HTTPS for hosted deployments.
+
+## Run the FastAPI backend locally
+
+From the repository root on macOS or Linux, with Python installed:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install fastapi uvicorn 'PyJWT[crypto]' pandas numpy joblib 'scikit-learn==1.7.2'
+python -m uvicorn backend.main:app --host 0.0.0.0 --port 8000
+```
+
+The backend loads the checked-in [`uniform20_model.joblib`](ai/artifacts/uniform20_model.joblib) at startup. scikit-learn 1.7.2 matches the model’s recorded training version. Run a single backend process because it owns one shared in-memory simulation. The simulation clock starts automatically when the backend starts.
+
+API requests require a Cognito **access token** as `Authorization: Bearer <access-token>`. The app supplies this header after sign-in. A direct unauthenticated request to `/` returns `401`. FastAPI’s interactive documentation is available at `http://127.0.0.1:8000/docs`.
+
+### API and demo controls
+
+| Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `GET` | `/` | Check whether the FastAPI server is running. |
-| `GET` | `/map` | Get the virtual home grid, room boundaries, and destination coordinates. |
-| `GET` | `/status` | Get the purifier’s position, remaining route, operating mode, measurements, forecasts, and latest AI decision. |
-| `GET` | `/predict` | Generate 30-minute PM2.5 forecasts from the current observations. |
-| `GET` | `/history` | Get recorded movement, measurement, purification, and simulation events. |
-| `POST` | `/mode` | Select Auto or Manual Mode. |
-| `POST` | `/move` | Request a destination in Manual Mode. |
-| `POST` | `/device/start` | Start the purifier, or resume it after a stop or from the dock. |
-| `POST` | `/device/stop` | Stop moving, measuring, and purifying. Time and pollution keep changing. |
-| `POST` | `/device/dock` | Return the purifier to its charging dock, where it waits until started. |
-| `POST` | `/start` | Start or resume the simulation clock (demo setup and testing). |
-| `POST` | `/pause` | Pause the simulation clock (demo setup and testing). |
-| `POST` | `/reset` | Reset the simulation, event history, and AI state, leaving the clock paused (demo setup and testing). |
-| `POST` | `/step` | Advance the simulation by one step for testing while it is running. |
+| `GET` | `/`, `/map`, `/status` | Check the API and retrieve the home map and current simulation state. |
+| `GET` | `/predict`, `/history` | Request a forecast at an eligible time and read the current simulation’s activity history. |
+| `POST` | `/mode`, `/move` | Select `auto` or `manual` mode and issue a manual destination request. |
+| `POST` | `/device/start`, `/device/stop`, `/device/dock` | Control the purifier independently of the clock. |
+| `POST` | `/reset`, `/start`, `/demo/advance-to-1130` | Reset, resume, or advance the demo clock to 11:30. These routes require the configured demo admin. |
+| `POST` | `/pause`, `/step` | Pause the clock or advance the simulation by one tick while it is running. |
 
-**Example mode selection request (`POST /mode`)**
+Send `{"mode":"manual"}` to `/mode`, then `{"target_room":"kitchen"}` to `/move` for a manual move. Room IDs are `living_room`, `kitchen`, and `bedroom`. A mode change requested mid-route takes effect after the active route finishes.
 
-```json
-{
-  "mode": "manual"
-}
+`AIR_PURIFIER_DEMO_ADMIN_SUB` is a backend environment variable for the authorized Cognito subject. **Advance to 11:30** runs simulation ticks in batches and pauses the clock at the target. A demo reset starts a fresh run at midnight with the clock paused while preserving the previous run’s database records.
+
+## Forecasting and evaluation
+
+The generator runs six synthetic household activity profiles for 60 virtual days each. It stores **155,520** simulated concentration records (`6 × 60 × 144 timestamps × 3 rooms`) and keeps the purifier’s simulated observations separately. Eligible room-time pairs produce **148,752** supervised examples. Each example combines information available at the reference time with the simulated concentration 30 minutes later as its label.
+
+| Split | Days in each profile | Examples |
+| --- | --- | ---: |
+| Training | 1–42 | 104,148 |
+| Validation | 43–51 | 22,284 |
+| Test | 52–60 | 22,320 |
+
+The Random Forest averages 120 trees. Validation compared a maximum depth of 8 with no explicit depth cap and selected the latter. On held-out dates, test MAE was **0.571 µg/m³**, compared with **1.397 µg/m³** for using the latest observed value as the forecast, a **59.2% lower MAE**. The dates are held out within the same six synthetic profiles. See [data rules](ai/air_quality_rules.md) and [saved model metrics](ai/artifacts/metrics.json).
+
+A separate [nine-day policy evaluation](ai/policy_evaluation_report.md) compares Auto Mode with a fixed patrol. In that simulation, Auto Mode averaged 120.2 room-minutes above 20 µg/m³ per day versus 136.9 for fixed patrol, and traveled 271.6 versus 899 grid cells per day. Fixed patrol had fewer minutes above the threshold on some days. Forecast error and simulated purification outcomes are evaluated separately.
+
+To regenerate the dataset, retrain the model, and run the paired policy evaluation, run these commands from the repository root in the Python environment above. Regeneration writes a fresh `ai/data/` directory and backs up the existing one. Training updates artifacts under `ai/artifacts/`.
+
+```bash
+python -m ai.generate_data
+python -m ai.train_model
+python -m ai.evaluate_policies
 ```
 
-Supported modes are `auto` and `manual`.
+## SQLite history and verification
 
-**Example movement request (`POST /move`)**
+The default database is `backend/data/app.db`. Set `AIR_PURIFIER_DB_PATH` to use another writable file. Records are grouped by `run_id` and virtual day. The same run continues across midnight, and reset creates a new run ID. Stored records survive resets and restarts. A restart begins a fresh live simulation, and the app’s `/history` endpoint reads the live simulator’s activity history. The database supports inspection of stored runs, and its past observations feed the live forecast for the current run.
 
-```json
-{
-  "target_room": "kitchen"
-}
+From the repository root:
+
+```bash
+python -m backend.database --verify
+python -m backend.verify_persistence
+python -m backend.show_records
 ```
 
-Supported rooms:
+The verification commands use temporary databases. The inspector reads an initialized database. See the [database notes](backend/README_DB.md) for migration details and inspection options. Keep local database files, environment files, and credentials out of commits.
 
-- `living_room`
-- `kitchen`
-- `bedroom`
+## Repository guide
 
-The simulation clock starts when the backend starts, and the EC2 backend advances it automatically. The mobile app polls for updates and shows only the device controls. After `/reset`, call `/start` to run the clock again.
+| Path | Contents |
+| --- | --- |
+| [`ai/`](ai/) | Synthetic data generation, Random Forest training and inference, and policy evaluation. |
+| [`simulation/`](simulation/) | Home and air-quality models, device behavior, controller, and D\* Lite navigation. |
+| [`backend/`](backend/) | FastAPI application, Cognito token validation, and SQLite persistence. |
+| [`mobile/`](mobile/) | Expo app with sign-in, live floor plan, device controls, and activity history. |
+| [`docs/`](docs/) | Course reports and system documentation. |
 
----
+## Team
 
-## 9. Current Implementation
-
-### 9.1 Virtual Home Simulation
-
-- 2D grid-based home environment with three rooms.
-- Defined walls, doors, obstacles, and walkable cells.
-- D* Lite pathfinding for autonomous navigation, with incremental replanning support.
-- Time-based indoor air pollution simulation.
-- Automatic initial patrol and room-based air quality measurement.
-- Air purification logic based on measured PM2.5 levels.
-- Server-controlled simulation and movement.
-
-### 9.2 AI Prediction and Decision-Making
-
-- Synthetic dataset of six home schedules × 60 virtual days, generated with the app's simulator. [Data rules](ai/air_quality_rules.md)
-- Random Forest model that predicts each room's PM2.5 30 minutes ahead from time, room, the latest reading and its age, and up to 14 days of measurement history.
-- Test MAE of 0.571 µg/m³, compared with 1.397 for repeating the last measurement.
-- Forecasts at 10-minute simulation boundaries after all rooms have been measured that day.
-- In Auto Mode, the purifier moves to the room with the best predicted-PM-minus-travel-time score and revisits rooms whose readings become stale.
-- The results and limitations of comparing Auto Mode with a 20-minute fixed patrol over nine consecutive synthetic days are in the [policy evaluation report](ai/policy_evaluation_report.md).
-
-### 9.3 Mobile Application
-
-- Cognito sign-in and Figma-based Home and History screens.
-- Live floor plan showing the purifier's position, destination, and route when available.
-- Device status, simulation time, measured and forecast PM2.5, and AI destination decisions.
-- Auto and Manual modes, manual destination selection, and device controls to start or stop Airy and return it to the charging dock.
-- Loading and connection failure states with a reconnect action.
-- Activity history showing movement, measurement, and purification events.
-
-### 9.4 Backend Integration
-
-- FastAPI runs a shared simulation and serves state, forecasts, and history through REST APIs. The mobile app polls for updates.
-- A mode change requested during movement takes effect after the active route finishes.
-- Automatic decisions run only while the device is running. A stopped or docked purifier stays in place while time and pollution continue.
-- The backend stores simulation state, event history, and AI results in memory. A reset or server restart clears the previous run's history.
-
-### 9.5 Future Development
-
-- Verify Cognito sign-in, simulation controls, and reconnection on a physical device.
-- Validate the full arrival, measurement, purification, and replanning cycle during demo testing.
+| Member | Responsibilities |
+| --- | --- |
+| Haewon Kwon | Simulation, navigation, movement, and purification |
+| Dongjin Son | Mobile app, interface design, visualization, and device controls |
+| Yena Jo | Synthetic data, forecasting, model evaluation, and SQLite persistence |
