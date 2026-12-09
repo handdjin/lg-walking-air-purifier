@@ -10,9 +10,7 @@ The team developed LG Airy for the Software Engineering course in Hanyang Univer
 
 ## Demo Video
 
-[![LG Airy Demo](https://img.youtube.com/vi/VIDEO_ID/maxresdefault.jpg)](https://youtu.be/KHHOyEHX3_E)
-
-Click the image above to watch the demo.
+[![LG Airy Demo](https://img.youtube.com/vi/VIDEO_ID/hqdefault.jpg)](https://www.youtube.com/watch?v=KHHOyEHX3_E)
 
 ## Presentation
 
