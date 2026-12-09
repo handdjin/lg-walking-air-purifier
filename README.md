@@ -8,6 +8,13 @@ In Auto Mode, the purifier considers predicted PM2.5 and travel time when choosi
 
 The team developed LG Airy for the Software Engineering course in Hanyang University’s Department of Information Systems, in collaboration with LG Electronics.
 
+## Demo Video
+
+[![LG Airy Demo](https://img.youtube.com/vi/VIDEO_ID/maxresdefault.jpg)](https://youtu.be/KHHOyEHX3_E)
+
+Click the image above to watch the demo.
+
+
 ## 2. Key Technologies
 
 | Category | Technologies |
