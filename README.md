@@ -15,10 +15,19 @@ The team developed LG Airy for the Software Engineering course in Hanyang Univer
 Click the thumbnail to watch the demo.
 ### Presentation
 
-[View Presentation (PDF)](docs/LGAiry-Presentation.pdf)
+[LG_Airy (PDF)](docs/LGAiry-Presentation.pdf)
 
 
-## 2. Key Technologies
+## 2. Contributors
+
+| Member | Responsibilities |
+| --- | --- |
+| Haewon Kwon | Simulation, navigation, movement, and purification |
+| Dongjin Son | Mobile app, interface design, visualization, and device controls |
+| Yena Jo | Synthetic data, forecasting, model evaluation, and SQLite persistence |
+
+
+## 3. Key Technologies
 
 | Category | Technologies |
 | --- | --- |
@@ -35,7 +44,7 @@ Click the thumbnail to watch the demo.
 | Development tools | VS Code, ChatGPT (Codex) |
 | Version control | Git, GitHub |
 
-## 3. Project Structure
+## 4. Project Structure
 
 The repository is organized as follows.
 
@@ -50,9 +59,9 @@ lg-walking-air-purifier/
 └── README.md
 ```
 
-## 4. Getting Started
+## 5. Getting Started
 
-### 4.1 Mobile app
+### 5.1 Mobile app
 
 From the repository root, with Node.js and npm installed:
 
@@ -70,13 +79,13 @@ EXPO_PUBLIC_SERVER_URL=http://YOUR_COMPUTER_LAN_IP:8000
 
 Use `http://127.0.0.1:8000` when the web browser and backend run on the same computer. For a phone, use the computer’s LAN IP and connect both devices to the same network. Use HTTPS for hosted deployments.
 
-### 4.2 Unity 3D viewer
+### 5.2 Unity 3D viewer
 
 1. In Unity Hub, add the repository's [`unity/`](unity/) folder and open it with **Unity 6000.3.29f1**.
 2. Open [`Assets/Scenes/AiryHouse.unity`](unity/Assets/Scenes/AiryHouse.unity) and press **Play**.
 3. Sign in with your existing LG Airy Cognito account. The viewer connects to the hosted backend over HTTPS, checks the map through `/map`, and polls `/status` for the purifier's position and room measurements.
 
-### 4.3 Local FastAPI backend
+### 5.3 Local FastAPI backend
 
 From the repository root on macOS or Linux, with Python installed:
 
@@ -91,7 +100,7 @@ The backend loads the checked-in [`uniform20_model.joblib`](ai/artifacts/uniform
 
 API requests require a Cognito **access token** as `Authorization: Bearer <access-token>`. The app supplies this header after sign-in. A direct unauthenticated request to `/` returns `401`. FastAPI’s interactive documentation is available at `http://127.0.0.1:8000/docs`.
 
-### 4.4 API and demo controls
+### 5.4 API and demo controls
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
@@ -106,7 +115,7 @@ To move the purifier manually, send `{"mode":"manual"}` to `/mode` and check `/s
 
 `AIR_PURIFIER_DEMO_ADMIN_SUB` is a backend environment variable for the authorized Cognito subject. **Advance to 11:30** runs simulation ticks in batches and pauses the clock at the target. A demo reset starts a fresh run at midnight with the clock paused while preserving the previous run’s database records.
 
-### 4.5 SQLite history and verification
+### 5.5 SQLite history and verification
 
 The default database is `backend/data/app.db`. Set `AIR_PURIFIER_DB_PATH` to use another writable file. Records are grouped by `run_id` and virtual day. The same run continues across midnight, and reset creates a new run ID. Stored records survive resets and restarts. A restart begins a fresh live simulation, and the app’s `/history` endpoint reads the live simulator’s activity history. The database supports inspection of stored runs, and its past observations feed the live forecast for the current run.
 
@@ -120,7 +129,7 @@ python -m backend.show_records
 
 The verification commands use temporary databases. The inspector reads an initialized database. See the [database notes](backend/README_DB.md) for migration details and inspection options. Keep local database files, environment files, and credentials out of commits.
 
-### 4.6 Reproduce the evaluation
+### 5.6 Reproduce the evaluation
 
 To regenerate the dataset, retrain the model, and run the paired policy evaluation, run these commands from the repository root in the Python environment above. Regeneration writes a fresh `ai/data/` directory and backs up the existing one. Training updates artifacts under `ai/artifacts/`.
 
@@ -130,7 +139,7 @@ python -m ai.train_model
 python -m ai.evaluate_policies
 ```
 
-## 5. Demo & Screenshots
+## 6. Demo & Screenshots
 
 ![Automatic purifier movement in the simulated home](docs/automatic-movement.webp)
 
@@ -140,7 +149,7 @@ python -m ai.evaluate_policies
 
 The screenshots show the mobile interface captured for the course report. In the Unity viewer, room floors change color with the latest measured PM2.5. Press **C** to toggle the follow camera and **V** to switch to or from the purifier’s viewpoint.
 
-### 5.1 Simulation results
+### 6.1 Simulation results
 
 The generator runs six synthetic household activity profiles for 60 virtual days each. It stores **155,520** simulated concentration records (`6 × 60 × 144 timestamps × 3 rooms`) and keeps the purifier’s simulated observations separately. Eligible room-time pairs produce **148,752** supervised examples. Each example combines information available at the reference time with the simulated concentration 30 minutes later as its label.
 
@@ -154,10 +163,3 @@ The Random Forest averages 120 trees. Validation compared a maximum depth of 8 w
 
 A separate [nine-day policy evaluation](ai/policy_evaluation_report.md) compares Auto Mode with a fixed patrol. In that simulation, Auto Mode averaged 120.2 room-minutes above 20 µg/m³ per day versus 136.9 for fixed patrol, and traveled 271.6 versus 899 grid cells per day. Fixed patrol had fewer minutes above the threshold on some days. Forecast error and simulated purification outcomes are evaluated separately.
 
-## 6. Contributors
-
-| Member | Responsibilities |
-| --- | --- |
-| Haewon Kwon | Simulation, navigation, movement, and purification |
-| Dongjin Son | Mobile app, interface design, visualization, and device controls |
-| Yena Jo | Synthetic data, forecasting, model evaluation, and SQLite persistence |
