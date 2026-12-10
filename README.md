@@ -19,9 +19,15 @@ The mobile app and Unity viewer connect to a shared FastAPI backend. The backend
 [![LG Airy Demo](https://img.youtube.com/vi/KHHOyEHX3_E/hqdefault.jpg)](https://www.youtube.com/watch?v=KHHOyEHX3_E)
 
 Click the thumbnail to watch the demo.
+
 ### Presentation
 
 [LG_Airy (PDF)](docs/LGAiry-presentation.pdf)
+
+### Documentation
+
+- [Final report (PDF)](docs/Phase_2-3_Final-Version.pdf)
+- [Final report (LaTeX source)](docs/Phase_2-3_Final-Version.tex)
 
 
 ## 2. Contributors
