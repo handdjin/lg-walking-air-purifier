@@ -159,7 +159,7 @@ The generator runs six synthetic household activity profiles for 60 virtual days
 | Validation | 43–51 | 22,284 |
 | Test | 52–60 | 22,320 |
 
-The Random Forest averages 120 trees. Validation compared a maximum depth of 8 with no explicit depth cap and selected the latter. On held-out dates, test MAE was **0.571 µg/m³**, compared with **1.397 µg/m³** for using the latest observed value as the forecast, a **59.2% lower MAE**.[AI forecasting and model comparison](ai/AI_README.md)
+The Random Forest averages 120 trees. Validation compared a maximum depth of 8 with no explicit depth cap and selected the latter. On held-out dates, test MAE was **0.571 µg/m³**, compared with **1.397 µg/m³** for using the latest observed value as the forecast, a **59.2% lower MAE**. Random Forest achieved the lowest MAE among the models tested on both the original test dates and two new synthetic activity profiles. See the [model comparison results](ai/model_comparison/scores.csv) and the [AI forecasting documentation](ai/README.md).
 The dates are held out within the same six synthetic profiles. See [data rules](ai/air_quality_rules.md) and [saved model metrics](ai/artifacts/metrics.json).
 
 A separate [nine-day policy evaluation](ai/policy_evaluation_report.md) compares Auto Mode with a fixed patrol. In that simulation, Auto Mode averaged 120.2 room-minutes above 20 µg/m³ per day versus 136.9 for fixed patrol, and traveled 271.6 versus 899 grid cells per day. Fixed patrol had fewer minutes above the threshold on some days. Forecast error and simulated purification outcomes are evaluated separately.
