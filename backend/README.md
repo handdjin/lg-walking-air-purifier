@@ -1,8 +1,8 @@
-# Shared Multiday SQLite History
+# LG Airy Backend
 
-This integration targets repository revision `71ea253`. It preserves Cognito
-authentication, automatic/manual mode, destination rules, purification rules,
-HTTP polling, and the memory-based `/history` response.
+The FastAPI backend runs a shared simulation and serves the mobile app and Unity viewer. It verifies Amazon Cognito access tokens, runs PM2.5 forecasts, coordinates purifier controls, and stores operational history in SQLite.
+
+See the [project README](../README.md) for setup, API endpoints, and demo controls.
 
 ## Files
 
@@ -61,8 +61,7 @@ a new public API. Unavailable forecasts remain NULL with their status.
 python -m backend.database
 ```
 
-Schema v1 is backed up using SQLite's backup API, including committed WAL data,
-to `backend/data/app.before_v2_<UTC timestamp>.db` before modification.
+Before migrating schema v1, the backend uses SQLite's backup API to save a copy, including committed WAL data, next to the database file. For the default `backend/data/app.db`, the backup is named `app.before_v2_<UTC timestamp>.db`. If `AIR_PURIFIER_DB_PATH` points to a different database file, the backup is created next to that file.
 The four child tables are rebuilt in a single transaction to replace old UNIQUE
 constraints. Original IDs, timestamps, values, run links, and run records are retained.
 Legacy single-day records receive day 1; their unrecorded historical dates cannot
@@ -100,18 +99,18 @@ Use exactly one process; do not add `--workers` or `--reload`. Use the existing
 authenticated app, or provide an authorized Cognito access token in API docs.
 Missing credentials still produce HTTP 401. Do not remove authentication to test storage.
 
-In another terminal:
+In another terminal, use these read-only commands to inspect saved records:
 
 ```bash
 python -m backend.show_records
 python -m backend.show_records --day 3
-python -m backend.database
 ```
 
-The inspector opens SQLite in read-only mode. It prints recent runs, measurement
-counts by day, and recent rows for the selected run/day. The database command
-prints totals across all runs. `/status`, `/history`, `/map`, and `/predict` do
-not write records; `/predict` uses DB history but is an on-demand unsaved forecast.
+The inspector lists recent runs, measurement counts by day, and recent records for the selected run and day.
+
+`python -m backend.database` prints table totals across runs. It also creates the database if needed or migrates an existing schema v1 database.
+
+`/status`, `/history`, `/map`, and `/predict` do not write records. `/predict` reads previous measurements from SQLite and returns an on-demand forecast without saving it.
 Scheduled forecasts are persisted. Pause simulation before comparing counts.
 
 ## Scope
