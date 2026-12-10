@@ -8,23 +8,23 @@ In Auto Mode, the purifier considers predicted PM2.5 and travel time when choosi
 
 The team developed LG Airy for the Software Engineering course in Hanyang University’s Department of Information Systems, in collaboration with LG Electronics.
 
-### System Architecture
+### ⚙️ System Architecture
 
 [![LG Airy system architecture](docs/architecture.png)](docs/architecture.png)
 
 The mobile app and Unity viewer connect to a shared FastAPI backend. The backend runs the air quality forecast and navigation simulation and stores operational records in SQLite.
 
-### Demo Video
+### 🎬 Demo Video
 
 [![LG Airy Demo](https://img.youtube.com/vi/KHHOyEHX3_E/hqdefault.jpg)](https://www.youtube.com/watch?v=KHHOyEHX3_E)
 
 Click the thumbnail to watch the demo.
 
-### Presentation
+### 🖥️ Presentation
 
 [LG_Airy (PDF)](docs/LGAiry-presentation.pdf)
 
-### Documentation
+### 📚 Documentation
 
 - [Final report (PDF)](docs/Phase_2-3_Final-Version.pdf)
 - [Final report (LaTeX source)](docs/Phase_2-3_Final-Version.tex)
