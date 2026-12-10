@@ -127,7 +127,7 @@ python -m backend.verify_persistence
 python -m backend.show_records
 ```
 
-The verification commands use temporary databases. The inspector reads an initialized database. See the [database notes](backend/README_DB.md) for migration details and inspection options. Keep local database files, environment files, and credentials out of commits.
+The verification commands use temporary databases. The inspector reads an initialized database. See the [database notes](backend/README.md) for migration details and inspection options. Keep local database files, environment files, and credentials out of commits.
 
 ### 5.6 Reproduce the evaluation
 
