@@ -1,73 +1,78 @@
 # LG Airy — AI Forecasting
 
-The AI module forecasts PM2.5 concentrations 30 minutes ahead for the living room, kitchen, and bedroom. The backend sends these forecasts to the Auto Mode controller, which selects a destination using predicted pollution and travel time. The [simulation module](../simulation/README.md) handles movement, D\* Lite pathfinding, and purification.
-
-For app and backend setup, see the [project README](../README.md).
+Airy forecasts **PM2.5 in the living room, kitchen, and bedroom 30 minutes ahead**. The backend uses the saved Random Forest pipeline. In Auto Mode, a separate controller combines forecast concentrations with travel time to choose a destination. D\* Lite plans the route, and the purifier decides whether to start purification from its measurement on arrival. See the [project README](../README.md) for app and backend setup.
 
 ## Run a forecast
 
-From the repository root, activate a Python environment and run:
+With a Python environment active, run from the repository root:
 
 ```bash
 python -m pip install pandas numpy joblib 'scikit-learn==1.7.2'
 python -m ai.predict
 ```
 
-The example loads the checked-in [model artifact](artifacts/uniform20_model.joblib) and prints JSON containing the reference time, target time, status, and forecasts for the three rooms. The recorded scikit-learn version is 1.7.2. To run a controlled simulator demonstration with the same model:
+This example loads [the saved model](artifacts/uniform20_model.joblib) and prints the reference time, target time, status, and forecasts for all three rooms. Run `python -m ai.integration_demo` to inspect simulator observations, forecasts, and controller decisions together. The demo’s movement depends on the model predictions and the controller threshold.
 
-```bash
-python -m ai.integration_demo
-```
+## Synthetic data and labels
 
-## How we generated the data
+[The generator](generate_data.py) runs six synthetic household activity profiles for 60 virtual days each. It reuses the simulator’s pollution, natural decay, sensing, movement, and purification rules. Room concentrations are updated each virtual minute. The generator stores all three room concentrations at 10-minute boundaries, giving **155,520 records** (6 profiles × 60 days × 144 timestamps × 3 rooms).
 
-[The data generator](generate_data.py) reuses the project simulator’s pollution, movement, measurement, and purification rules. It runs **six synthetic household activity profiles for 60 virtual days each**. The simulator computes all three room concentrations, while the observation log records readings available to the virtual purifier during its scheduled patrols. Patrol cases use basic, slow, or irregular arrival intervals and account for travel time.
+The virtual purifier visits rooms on a scheduled patrol with basic, slow, or irregular arrival intervals that include travel time. It measures its current room on arrival and remeasures after 10 minutes without a new reading while it remains there. These simulated measurements produce **51,840 observation records**. At a 10-minute reference timestamp, the generator assembles each room’s inputs from the readings already available. The label is that room’s simulated concentration 30 minutes later, under the reference patrol and its measurement-based purification.
 
-The full concentration log contains **155,520 records** (`6 profiles × 60 days × 144 ten-minute timestamps × 3 rooms`). At each eligible time, a supervised example pairs one room’s available inputs with that room’s simulated PM2.5 **30 minutes later**. Examples before all three rooms receive an initial reading, or with a target on the next day, are excluded. The final dataset contains **148,752 examples**.
+The generator excludes 3,528 candidate rows before all rooms have an initial reading and 3,240 whose target would fall on the next day. This leaves **148,752 examples**:
 
-| Data file | Purpose |
-| --- | --- |
-| [`ground_truth.csv`](data/ground_truth.csv) | Full simulated concentrations used to look up future labels. |
-| [`observations.csv`](data/observations.csv) | Simulated sensor readings collected by the virtual purifier. |
-| [`ai_dataset.csv`](data/ai_dataset.csv) | Forecasting inputs paired with `target_pm25_30min`. |
-| [`config.json`](data/config.json) | Household profiles and generation settings. |
-
-See the [air-quality and dataset rules](air_quality_rules.md) for details. Concentrations used as labels reflect the reference patrol and its measurement-based purification.
-
-## Inputs and model
-
-Training and inference use the same eight input features. Measured concentrations and forecasts are expressed in µg/m³.
-
-| Inputs | Meaning |
-| --- | --- |
-| `room_id`, `hour`, `minute` | Which room to forecast and the reference time. |
-| `last_measured_pm25`, `minutes_since_measurement` | The latest available reading for that room and its age. |
-| `days_observed`, `historical_mean`, `polluted_day_ratio` | Number of contributing previous days, mean of their selected daily peaks, and proportion of peaks at or above 20 µg/m³. |
-
-Historical features use observed readings from up to **14 previous calendar days**. For each contributing day, the model input uses that day’s highest observed reading within **15 minutes on either side of the target time of day**. The backend reads this history from SQLite for the current run. The model combines those summaries with the latest same-day observations. The simulator’s hidden current values and its future concentrations are kept out of the feature columns.
-
-[Training](train_model.py) uses a scikit-learn `Pipeline` to one-hot encode `room_id` and fit a `RandomForestRegressor`. The model averages **120 trees**, with a minimum of **three samples per leaf** and a fixed random seed of **42**. Validation compared depth **8** with no explicit depth limit and selected the latter. The saved pipeline includes both preprocessing and the trained model.
-
-## Evaluation
-
-Dates are split chronologically within each household profile.
-
-| Split | Virtual days | Examples |
+| Split | Days in each profile | Examples |
 | --- | --- | ---: |
 | Training | 1–42 | 104,148 |
 | Validation | 43–51 | 22,284 |
-| Final test | 52–60 | 22,320 |
+| Existing test | 52–60 | 22,320 |
 
-| Test forecast | MAE (µg/m³) |
-| --- | ---: |
-| Latest reading carried forward 30 minutes | 1.397 |
-| Random Forest | 0.571 |
+The [full concentration log](data/ground_truth.csv), [purifier observations](data/observations.csv), and [supervised examples](data/ai_dataset.csv) are stored separately. [Generation settings](data/config.json) and [air-quality rules](air_quality_rules.md) document the scenarios.
 
-The saved results show **59.2% lower mean absolute error (MAE)** than the latest-reading baseline on held-out dates within the same six synthetic profiles. The evaluation measures forecast performance in the simulator. The separate [policy evaluation](policy_evaluation_report.md) compares room air quality and purifier travel for Auto Mode and fixed patrol over nine paired simulated days. See [model metrics](artifacts/metrics.json) and [individual test predictions](artifacts/test_predictions.csv).
+## Inputs and training
 
-## Reproduce the training and evaluation
+Training and inference use the following eight input features:
 
-From the repository root, using the environment above:
+| Features | Meaning |
+| --- | --- |
+| `room_id`, `hour`, `minute` | Target room and forecast reference time. |
+| `last_measured_pm25`, `minutes_since_measurement` | Latest measurement for that room and its age. |
+| `days_observed`, `historical_mean`, `polluted_day_ratio` | Number of contributing days, mean of selected daily peaks, and fraction of those peaks at or above 20 µg/m³. |
+
+The historical summary considers up to 14 previous calendar days. For each day with observations, it takes the highest measured value for that room within 15 minutes on either side of the target time of day. A 19:00 target uses past observations from 18:45 through 19:15. The three history fields are `0, -1, -1` when no day contributes. The generator uses earlier simulated sensor readings, and the live backend reads earlier measurements from SQLite for the same run. Both use the same summary function. The target `target_pm25_30min` comes from the full simulated concentration log and is kept separate from the inputs.
+
+[Training](train_model.py) uses a scikit-learn pipeline that one-hot encodes the room and passes numerical features through to a `RandomForestRegressor`. The forest averages **120 trees**, uses a minimum of **three samples per leaf**, and uses seed **42**. The training script compares maximum depth **8** with **no explicit depth cap** and selects the latter by validation MAE. The preprocessing and model are saved together. CPU inference makes this a candidate for future on-device execution. Device memory, latency, and power still need measurement on the target hardware.
+
+## Model comparison
+
+[The comparison script](compare_models.py) loads the saved Random Forest and trains three candidate models on the same eight features and target. Each candidate’s setting is chosen by MAE on the 22,284 validation rows. Ridge compares `alpha` 0.1, 1, and 10 (selected 0.1). HistGradientBoosting compares maximum leaf counts 15, 31, and 63 (selected 63). CatBoost compares tree depths 4, 6, and 8 (selected 8).
+
+The existing test uses the final nine dates of the original six profiles. The additional test uses **7,440 examples** from the final nine days of two new synthetic activity profiles generated with the same simulator rules. Those profiles are used only for testing. Last Reading uses the most recent measured value as the forecast.
+
+| Model | Existing test MAE | New profiles MAE | New profiles high PM2.5 MAE |
+| --- | ---: | ---: | ---: |
+| **Random Forest (saved)** | **0.571** | **0.647** | **9.308** |
+| HistGradientBoosting | 0.606 | 0.701 | 10.161 |
+| CatBoost | 0.618 | 0.688 | 9.431 |
+| Ridge | 0.859 | 0.918 | 10.670 |
+| Last Reading | 1.397 | 1.429 | 20.482 |
+
+MAE is the mean absolute prediction error in µg/m³. The high PM2.5 column covers cases with a target concentration of at least 20 µg/m³. Random Forest had the lowest overall, kitchen-only, and high PM2.5 MAE on both test sets under the settings compared. Its existing test MAE was **59.2% lower** than Last Reading. On the new profiles it predicted at least 20 µg/m³ for **58.3%** of the 247 high PM2.5 cases, so performance on these cases still has room to improve.
+
+See [comparison scores](model_comparison/scores.csv), [saved model metrics](artifacts/metrics.json), and [individual test predictions for Random Forest](artifacts/test_predictions.csv). These tests use synthetic data. The separate [nine-day policy evaluation](policy_evaluation_report.md) compares Auto Mode with fixed patrol on simulated air quality and travel.
+
+### Reproduce the comparison
+
+From the repository root, using the Python environment above:
+
+```bash
+python -m pip install 'catboost==1.2.8'
+python -m ai.compare_models --output ~/Desktop/airy_model_comparison
+```
+
+The script writes `scores.csv`, `validation_candidates.csv`, `profile_scores.csv`, `predictions.csv`, and `experiment.json` to the output directory. It creates the new profile data in a temporary directory and leaves the checked-in model and datasets in place.
+
+### Regenerate data, retrain, or evaluate the control policy
 
 ```bash
 python -m ai.generate_data
@@ -75,8 +80,10 @@ python -m ai.train_model
 python -m ai.evaluate_policies
 ```
 
-Generation backs up an existing `ai/data/` directory before replacing it. Training rewrites the model, metrics, and test prediction files in `ai/artifacts/`. The policy evaluation saves a new timestamped folder in `ai/evaluation_results/`. The app and backend can use the checked-in model without running these steps.
+Data generation backs up an existing `ai/data/` directory before replacing it. Training rewrites the model, metrics, and test predictions in `ai/artifacts/`. Policy evaluation writes a new timestamped directory in `ai/evaluation_results/`. The comparison can be run directly with the checked-in data and model.
 
-## Backend integration
+## Runtime integration
 
-The backend requests scheduled forecasts at 10-minute virtual-time boundaries. A valid response contains all three room predictions at the same reference time. During the initial patrol, missing readings produce `initial_patrol_required`. Forecasts that cross midnight return `cross_day_horizon_not_supported`. A newly measured value updates the inputs to the next forecast. The saved model is reused for each prediction. See the [database integration notes](../backend/README_DB.md) for how past observations are stored and retrieved.
+The backend requests forecasts at 10-minute virtual-time boundaries and returns separate predictions for the three rooms. Before the first readings are complete, it can return `initial_patrol_required`. A target on the next day returns `cross_day_horizon_not_supported`. New measurements update forecast inputs while the backend continues using the saved model. See the [forecast update verification](verify_prediction_update.py) and [SQLite integration notes](../backend/README_DB.md).
+
+In Auto Mode the controller considers reachable rooms forecast at 20 µg/m³ or above. It scores candidates by forecast concentration minus travel minutes at the current weight of 1. The simulator starts purification when the measured concentration reaches 20 µg/m³ and stops it at 15 µg/m³ or below. See [controller logic](../simulation/controller.py) and [simulator behavior](../simulation/README.md).
