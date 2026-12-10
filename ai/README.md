@@ -84,6 +84,6 @@ Data generation backs up an existing `ai/data/` directory before replacing it. T
 
 ## Runtime integration
 
-The backend requests forecasts at 10-minute virtual-time boundaries and returns separate predictions for the three rooms. Before the first readings are complete, it can return `initial_patrol_required`. A target on the next day returns `cross_day_horizon_not_supported`. New measurements update forecast inputs while the backend continues using the saved model. See the [forecast update verification](verify_prediction_update.py) and [SQLite integration notes](../backend/README_DB.md).
+The backend requests forecasts at 10-minute virtual-time boundaries and returns separate predictions for the three rooms. Before the first readings are complete, it can return `initial_patrol_required`. A target on the next day returns `cross_day_horizon_not_supported`. New measurements update forecast inputs while the backend continues using the saved model. See the [forecast update verification](verify_prediction_update.py) and [SQLite integration notes](../backend/README.md).
 
 In Auto Mode the controller considers reachable rooms forecast at 20 µg/m³ or above. It scores candidates by forecast concentration minus travel minutes at the current weight of 1. The simulator starts purification when the measured concentration reaches 20 µg/m³ and stops it at 15 µg/m³ or below. See [controller logic](../simulation/controller.py) and [simulator behavior](../simulation/README.md).
